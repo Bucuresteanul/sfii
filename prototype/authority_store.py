@@ -184,7 +184,7 @@ class AuthorityStore:
             return self._receipt(db, request_id)
         return self._transaction(op)
 
-    def _apply(self, evaluate, raw, request_id=None):
+    def _apply(self, evaluate, raw, request_id=None, before_commit=None):
         # Do not retain potentially hostile text or oversized payloads.
         try:
             request_hash = (hashlib.sha256(raw.encode()).hexdigest()
@@ -209,8 +209,11 @@ class AuthorityStore:
             tag = self._append(db, head, seq + 1,
                                "ACCEPT" if accepted else "REJECT",
                                reason, version, envelope, request_hash, request_id)
-            return {"accepted": accepted, "reason": reason, "version": version,
-                    "journal_seq": seq + 1, "journal_head": tag}
+            result = {"accepted": accepted, "reason": reason, "version": version,
+                      "journal_seq": seq + 1, "journal_head": tag}
+            if before_commit is not None:
+                before_commit(result)
+            return result
         return self._transaction(op)
 
     def submit(self, raw, *, request_id=None):
@@ -236,12 +239,15 @@ class AuthorityStore:
                 # State remains bounded and synthetic.
                 if len(canonical(proposal).encode()) > LIMIT:
                     return None, "STATE_LIMIT"
+                if "authorization_lifecycle" in envelope:
+                    from authorization import invalidate_on_research
+                    proposal = invalidate_on_research(proposal)
                 return proposal, "RESEARCH_APPEND"
             except (ValueError, TypeError, RecursionError, UnicodeError):
                 return None, "MALFORMED_REQUEST"
         return self._apply(evaluate, raw, request_id)
 
-    def transition(self, raw, signature):
+    def transition(self, raw, signature, *, request_id=None, before_commit=None):
         """Trusted authority channel; signed commands cannot authorize execution."""
         def evaluate(version, envelope):
             try:
@@ -256,6 +262,8 @@ class AuthorityStore:
                         or command["state_hash"] != digest(envelope)
                         or command["policy"] != self._policy):
                     return None, "STALE_OR_WRONG_BINDING"
+                if "authorization_lifecycle" in envelope:
+                    return None, "LIFECYCLE_MANAGED"
                 target = command["to"]
                 if not isinstance(target, str) or target not in TRANSITIONS.get(envelope["status"], set()):
                     return None, "TRANSITION_DENIED"
@@ -268,7 +276,8 @@ class AuthorityStore:
                 return replacement, "AUTHORITY_TRANSITION"
             except (ValueError, TypeError, RecursionError, UnicodeError):
                 return None, "MALFORMED_COMMAND"
-        return self._apply(evaluate, raw)
+        payload = canonical({"kind": "authority-transition", "raw": raw, "signature": signature}) if request_id is not None else raw
+        return self._apply(evaluate, payload, request_id, before_commit)
 
     def audit(self):
         """Trusted audit reader; no raw rejected request payload is persisted."""
