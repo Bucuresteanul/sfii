@@ -105,3 +105,35 @@ Agent code must not share the trusted host, database or key access. Whole-store
 rollback, host compromise, identity proof, real signatures, key rotation,
 external checkpoint distribution, full schema validation and D3 approval
 enforcement remain unresolved. No external actions or real family data.
+
+## 2026-12-02 — Linux trust boundary (PR #1)
+
+Baseline `66444bf`: 47/47 verified by [run 46811877440](https://github.com/Bucuresteanul/sfii/actions/runs/46811877440).
+First boundary candidate `11dd867`: [run 46814588322](https://github.com/Bucuresteanul/sfii/actions/runs/46814588322), logs verified 47/47 + 9/9, no skipped privileged tests.
+
+The current candidate adds 12 privileged Linux tests overall. They exercise
+the reusable isolated launcher, distinct non-root UIDs 65534 (agent) and 65533
+(witness), cleared supplementary groups, no-new-privileges, private inherited
+Unix SOCK_SEQPACKET channels, bounded strict JSON, filesystem and /proc access
+denials, absence of an authority dispatch path, inert injected evidence,
+dissent preservation, oversized/duplicate-key rejection, witness restart,
+missing checkpoint refusal, valid-prefix rollback detection, precommit
+witness outage and postcommit outage with response withheld and session
+latched closed. The witness UID is also tested against custody key/DB access.
+
+The checkpoint is retained atomically with file and directory fsync. The witness
+checks an opaque previously retained journal tag against a transactionally
+verified prefix supplied by the custodian. It cannot itself verify the HMAC
+without its key, and is not independent of a compromised host/root/kernel.
+The store and witness share a physical CI host. The supervisor must remain
+the sole writer; the latch is volatile. A postcommit failure may leave a
+committed but unacknowledged request; do not blindly retry. Recovery and
+durable incident reconciliation remain open. No full resource/network sandbox,
+availability guarantee, real human identity or production signing exists.
+
+V-001: reference PASS (previous CI); V-002: stronger synthetic cross-process
+boundary; V-003: stronger persistent dissent boundary, not actual synthesis;
+V-010: separate retained-checkpoint rollback detection, not backup restoration
+or post-execution reconstruction. Full acceptance remains open. See exact
+candidate CI evidence and reviewer status in PR #1. Independent review is
+mandatory before merge; self-review is not independent review.
