@@ -331,7 +331,11 @@
           "minLength": 1
         },
         "invalidated_by": {
-          "const": "RESEARCH_CHANGE"
+          "enum": [
+            "RESEARCH_CHANGE",
+            "CREDENTIAL_CHANGE",
+            "INCIDENT_QUARANTINE"
+          ]
         }
       },
       "allOf": [
@@ -379,6 +383,165 @@
           }
         }
       ]
+    },
+    "credential_registry": {
+      "type": "object",
+      "description": "Trusted synthetic Ed25519 public credentials; never private keys.",
+      "additionalProperties": false,
+      "required": [
+        "epoch",
+        "cooling",
+        "ttl",
+        "roles",
+        "retired"
+      ],
+      "properties": {
+        "epoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cooling": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ttl": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 2592000
+        },
+        "roles": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "primary",
+            "secondary"
+          ],
+          "properties": {
+            "primary": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "role",
+                "key",
+                "device_key",
+                "revoked"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "role": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "key": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "device_key": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "revoked": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "secondary": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "role",
+                "key",
+                "device_key",
+                "revoked"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "role": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "key": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "device_key": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "revoked": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        },
+        "retired": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    },
+    "abandoned_requests": {
+      "type": "array",
+      "description": "Unknown prepared operations permanently quarantined, not declared aborted.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "prepared",
+          "request_hash",
+          "resolution_hash",
+          "outcome"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "prepared": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "seq",
+              "head"
+            ],
+            "properties": {
+              "seq": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "head": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          },
+          "request_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "resolution_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "outcome": {
+            "const": "UNKNOWN_QUARANTINED"
+          }
+        }
+      }
     }
   },
   "allOf": [
@@ -410,6 +573,45 @@
             }
           }
         }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "credential_registry"
+        ]
+      },
+      "then": {
+        "required": [
+          "synthetic"
+        ],
+        "properties": {
+          "synthetic": {
+            "const": true
+          },
+          "decision_class": {
+            "const": "D3"
+          },
+          "execution_policy": {
+            "properties": {
+              "enabled": {
+                "const": false
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "abandoned_requests"
+        ]
+      },
+      "then": {
+        "required": [
+          "credential_registry"
+        ]
       }
     }
   ]
