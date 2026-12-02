@@ -47,7 +47,12 @@ def freeze(envelope, now):
         cycle["state"] = "invalidated"
         cycle["invalidated_by"] = "CONSTITUTIONAL_FREEZE"
         cycle["last_time"] = max(cycle["last_time"], now)
-    if out.get("root_recovery"):
+    if out.get("root_recovery") and out["root_recovery"]["state"] == "pending":
+        # A prospective credential recovery might have committed before a crash.
+        # Never reuse the pending replacement keys after cancellation/quarantine.
+        retired = out["credential_registry"]["retired"]
+        for pair in out["root_recovery"]["keys"].values():
+            retired.extend(k for k in pair.values() if k not in retired)
         out["root_recovery"]["state"] = "cancelled"
         out["root_recovery"]["last_time"] = max(out["root_recovery"]["last_time"], now)
     return out
@@ -137,7 +142,7 @@ class ConstitutionalAuthority(PublicAuthorization):
                 if op == "propose_recovery":
                     if existing and ((existing["state"] == "pending" and now < existing["expires_at"]) or existing["id"] == data["id"]):
                         return None, "ROOT_PROPOSAL_EXISTS"
-                    out["root_recovery"] = {"id": data["id"], "state": "pending", "keys_hash": digest(data["keys"]),
+                    out["root_recovery"] = {"id": data["id"], "state": "pending", "keys": copy.deepcopy(data["keys"]), "keys_hash": digest(data["keys"]),
                                             "registry_hash": digest(self.registry), "not_before": now+ROOT_DELAY,
                                             "expires_at": now+ROOT_TTL, "last_time": now}
                     out["constitutional_time"] = now
