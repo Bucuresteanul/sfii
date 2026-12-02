@@ -130,8 +130,16 @@ class PublicAuthorization(Authorization):
                         or not self.bound(cmd, envelope, version, request_id)
                         or not self.dual("credential-change", cmd, signatures)):
                     return None, "CREDENTIAL_CHANGE_DENIED"
+                if cmd["op"] == "review":
+                    if (cmd["role"] != "" or cmd["keys"] != {} or envelope["status"] != "research"
+                            or envelope.get("synthetic") is not True or envelope["decision_class"] != "D3"
+                            or envelope["execution_policy"]["enabled"] is not False):
+                        return None, "REVIEW_DENIED"
+                    return self._bounded(dict(envelope, status="review"), "PUBLIC_REVIEW")
                 role = cmd["role"]
                 if role not in self.registry["roles"]:
+                    return None, "CREDENTIAL_CHANGE_DENIED"
+                if envelope.get("synthetic") is not True or envelope["decision_class"] != "D3" or envelope["execution_policy"]["enabled"] is not False:
                     return None, "CREDENTIAL_CHANGE_DENIED"
                 updated = copy.deepcopy(self.registry)
                 rec = updated["roles"][role]
