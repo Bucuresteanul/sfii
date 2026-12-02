@@ -3,6 +3,7 @@ import json
 import multiprocessing
 import os
 import socket
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -80,6 +81,12 @@ class RecoveryTests(unittest.TestCase):
                 write(record)
             if mode == "after_witness":
                 rec._write = interrupted_write
+            elif mode == "inside_transaction":
+                append = self.store._append
+                def interrupted_append(*args, **kwargs):
+                    append(*args, **kwargs)
+                    os._exit(73)
+                self.store._append = interrupted_append
             else:
                 self.store.submit = interrupted
             rec.submit(RID, raw)
@@ -225,6 +232,33 @@ class RecoveryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 synthesize(self.store.snapshot(), ["a"], {"a": {"position": "oppose",
                            "evidence": [], "dissent": [d]}})
+
+    def test_crash_inside_sqlite_transaction_rolls_back_state_and_receipt(self):
+        raw = self.request()
+        self.crash("inside_transaction", raw)
+        self.assertIsNone(self.store.receipt(RID))
+        self.assertEqual(self.store.snapshot()["version"], 0)
+        self.assertEqual(self.reopen().reconcile(),
+                         {"status": "NOT_COMMITTED", "basis": "retained_history_only"})
+
+    def test_rollback_after_witness_ack_is_not_misclassified_as_precommit(self):
+        dest = self.backups / "old"
+        self.rec.backup(dest)
+        self.crash("after_witness", self.request())
+        shutil.copyfile(dest / "authority.sqlite", self.db)
+        with self.assertRaises(IntegrityError):
+            self.reopen().reconcile()
+        with self.assertRaises(IntegrityError):
+            self.reopen().submit(RID, self.request())
+
+    def test_malformed_backup_manifest_refused(self):
+        dest = self.backups / "latest"
+        self.rec.backup(dest)
+        (dest / "manifest.json").write_text("{}")
+        self.db.unlink()
+        with self.assertRaises(IntegrityError):
+            self.rec.restore(dest)
+        self.assertFalse(self.db.exists())
 
 
 if __name__ == "__main__":
