@@ -100,7 +100,12 @@ class AuthorityStore:
             raise ValueError("invalid synthetic research baseline")
         if "credential_registry" in frozen:
             from cryptographic_authority import validate_registry
-            validate_registry(frozen["credential_registry"])
+            registry = validate_registry(frozen["credential_registry"])
+            roles = registry["roles"]
+            if (frozen["decision_class"] != "D3"
+                    or frozen["authority"]["primary_role"] != roles["primary"]["role"]
+                    or frozen["authority"].get("required_secondary_roles") != [roles["secondary"]["role"]]):
+                raise ValueError("registry must match synthetic D3 authority policy")
             if frozen["credential_registry"]["epoch"] != 1 or frozen["credential_registry"]["retired"] or any(r["revoked"] for r in frozen["credential_registry"]["roles"].values()):
                 raise ValueError("invalid initial credential registry")
         if "abandoned_requests" in frozen:
