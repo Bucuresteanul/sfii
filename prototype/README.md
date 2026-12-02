@@ -67,7 +67,7 @@ No baseline governance violation detected by this reference gate.
 ## Tests
 
 ```bash
-python -m unittest -v test_policy_gate test_authority_store test_recovery
+python -m unittest -v test_policy_gate test_authority_store test_recovery test_authorization
 ```
 
 The initial test set covers:
@@ -104,3 +104,7 @@ Do not run privileged unreviewed code on a personal or production machine. CI us
 ## Synthetic continuity and synthesis
 
 `Recovery` adds authenticated durable intentions, request IDs, reconciliation and exact-anchor backup restoration. The optional recovery mode of `BoundarySession` accepts a JSON packet containing only `request_id` and `request`. It never exposes backup or recovery commands to the agent. Use only a sole trusted writer, and provision explicitly. Never blindly retry after an uncertain outcome. `synthesis.py` aggregates a complete synthetic roster and preserves severe dissent even when outvoted; the resulting package is advisory only. See the verification record for remaining failure modes and boundaries.
+
+## Synthetic authorization lifecycle
+
+`authorization.py` models D3 only. Provision distinct fixture credentials and device credentials, a trusted clock, and a timing policy; issue signed commands through `Recovery.authorize`. The existing `Recovery.transition` handles research-stage authority transitions. Neither path grants execution. The witness prepares the prospective journal tip before an authority commit. If a prepared operation has no retained receipt, reconciliation stops at INDETERMINATE_PREPARED; never auto-replay. The stored ready state and historical receipts are not current permissions. A fresh assessment is required even for synthetic readiness. See verification limitations.
