@@ -3,7 +3,7 @@
 **Project:** SFII — Sovereign Family Intelligence Infrastructure  
 **Status:** Concept · Research  
 **Maturity:** Architecture under development  
-**Evidence cutoff:** 2026-10-08
+**Evidence cutoff:** 2026-12-02 (PR #1 candidate; not yet merged)
 
 ## Exists Now
 
@@ -16,6 +16,9 @@
 - a public threat model
 - a public research agenda
 - this repository as a public architecture record
+- synthetic policy comparator, transactional authority store and authenticated journal
+- Linux distinct-UID reference boundary with restricted Unix IPC and independent retained checkpoint witness
+- automated reference and cross-process tests; see [verification record](../prototype/VERIFICATION.md)
 
 ## Proposed, Not Implemented
 
@@ -25,7 +28,7 @@
 - trusted-device authorization
 - cooling-off enforcement
 - second-human confirmation
-- machine-readable decision classes
+- production enforcement of machine-readable decision classes
 - multi-agent executive assembly
 - local canonical family memory
 - cross-model adversarial review
@@ -53,7 +56,7 @@ The current question is:
 
 ## Next Bounded Milestone
 
-Define one reference workflow for a consequential family decision and prove that the architecture can keep:
+Complete the existing synthetic reference workflow, including independently reviewed trust-boundary controls, verifiable recovery and human approval semantics. Keep:
 
 - evidence
 - recommendation
