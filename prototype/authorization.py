@@ -74,6 +74,8 @@ class Authorization:
             raise ValueError("invalid authority request")
         def evaluate(version, envelope):
             try:
+                if not self._registry_allowed(envelope):
+                    return None, "CREDENTIAL_REGISTRY_MISMATCH"
                 cmd = strict_load(raw)
                 if set(cmd) != {"op", "actor", "decision_id", "version", "state_hash", "policy", "body", "request_id", "issued_at"}:
                     return None, "MALFORMED_AUTHORIZATION"
@@ -109,7 +111,8 @@ class Authorization:
                 if not isinstance(data, dict):
                     return None, "MALFORMED_AUTHORIZATION"
                 cycle = envelope.get("authorization_lifecycle")
-                if cycle is not None and (now < cycle["last_time"] or cycle["config"] != self.config_hash):
+                if cycle is not None and (now < cycle["last_time"] or (cycle["config"] != self.config_hash
+                        and not (op == "start" and cycle["state"] == "invalidated" and self._allows_rotated_cycle()))):
                     return None, "CLOCK_OR_CONFIG_CHANGED"
                 if op == "start":
                     if actor != "primary" or (cycle and cycle["state"] not in TERMINAL):
@@ -171,6 +174,12 @@ class Authorization:
             except (ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
                 return None, "MALFORMED_AUTHORIZATION"
         return self.store._apply(evaluate, body, request_id, before_commit, "synthetic-authorization")
+
+    def _registry_allowed(self, envelope):
+        return "credential_registry" not in envelope
+
+    def _allows_rotated_cycle(self):
+        return False
 
     @staticmethod
     def _verify(key, domain, cmd, signature):
