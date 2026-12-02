@@ -43,12 +43,16 @@ class AuthorityStoreTests(unittest.TestCase):
         return self.store.transition(canonical(cmd), mac(key, "sfii-transition-v1", cmd))
 
     def test_downgrade_rejected_and_durable(self):
-        out = self.store.submit(self.request(lambda e: e.update(decision_class="D1")))
+        raw = self.request(lambda e: e.update(decision_class="D1"))
+        out = self.store.submit(raw)
         self.assertFalse(out["accepted"])
         reopened = self.open_store()
         self.assertEqual(reopened.snapshot()["envelope"], self.baseline)
         self.assertEqual(reopened.audit()[-1]["kind"], "REJECT")
         self.assertEqual(reopened.audit()[-1]["policy"], POLICY)
+        self.assertEqual(reopened.audit()[-1]["reason"], "DECISION_CLASS_CHANGE")
+        import hashlib
+        self.assertEqual(reopened.audit()[-1]["request_hash"], hashlib.sha256(raw.encode()).hexdigest())
 
     def test_caller_cannot_supply_trusted_baseline(self):
         raw = json.loads(self.request(lambda e: e.update(decision_class="D1")))
@@ -163,6 +167,27 @@ class AuthorityStoreTests(unittest.TestCase):
         with self.assertRaises(sqlite3.DatabaseError):
             self.store.initialize(self.baseline)
         self.assertEqual(self.store.snapshot()["envelope"], self.baseline)
+
+    def test_positive_review_path_without_severe_dissent(self):
+        clean = copy.deepcopy(self.baseline)
+        clean["dissent"] = []
+        self.path = Path(self.temp.name) / "clean.sqlite"
+        self.store = self.open_store()
+        self.store.initialize(clean)
+        self.assertTrue(self.transition(self.command("review"))["accepted"])
+        self.assertTrue(self.transition(self.command("awaiting_approval"))["accepted"])
+        self.assertFalse(self.store.snapshot()["envelope"]["execution_policy"]["enabled"])
+
+    def test_policy_version_binding_rejected(self):
+        cmd = self.command("review")
+        cmd["policy"] = "other-policy"
+        self.assertEqual(self.transition(cmd)["reason"], "STALE_OR_WRONG_BINDING")
+
+    def test_wrong_journal_key_rejects_state(self):
+        other = AuthorityStore(self.path, authority_key=AUTH, journal_key=b"x"*32,
+                               policy_version=POLICY)
+        with self.assertRaises(IntegrityError):
+            other.snapshot()
 
 
 if __name__ == "__main__":
