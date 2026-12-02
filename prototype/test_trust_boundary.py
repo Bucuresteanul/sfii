@@ -341,5 +341,71 @@ for record in json.loads(keys):
         self.assertEqual(p.returncode, 0, err.decode())
 
 
+    def test_constitutional_quorum_private_custodies_and_public_verifier(self):
+        base = Path(self.tmp.name)
+        code_dir = base / "code"
+        for name in ("authorization.py", "cryptographic_authority.py", "constitutional.py"):
+            target = code_dir / name
+            shutil.copyfile(ROOT / name, target)
+            target.chmod(0o644)
+        uids = (65528, 65527, 65526, 65525)
+        paths = []
+        for uid in uids:
+            directory = base / ("root-signer-" + str(uid))
+            directory.mkdir(mode=0o700)
+            os.chown(directory, uid, uid)
+            paths.append(str(directory / "private.pem"))
+        command = {"synthetic": True, "op": "propose_recovery",
+                   "decision_id": "SYNTHETIC-D3-001", "request_id": "b"*32}
+        domain = "propose_recovery"
+        script = """
+import os,sys,json,subprocess
+from pathlib import Path
+sys.path.insert(0,sys.argv[1])
+from cryptographic_authority import message
+path,all_paths,domain,raw=sys.argv[2:]
+others=[p for p in json.loads(all_paths) if p!=path]
+assert all(not os.access(Path(p).parent,os.R_OK|os.X_OK) for p in others)
+subprocess.run(['/usr/bin/openssl','genpkey','-algorithm','ED25519','-out',path],check=True)
+os.chmod(path,0o600)
+msg=Path(path).with_suffix('.message')
+msg.write_bytes(message(domain,json.loads(raw)))
+pub=subprocess.check_output(['/usr/bin/openssl','pkey','-in',path,'-pubout','-outform','DER'])[-32:].hex()
+sig=subprocess.check_output(['/usr/bin/openssl','pkeyutl','-sign','-inkey',path,'-rawin','-in',str(msg)]).hex()
+print(json.dumps({'public':pub,'signature':sig}))
+"""
+        outputs = []
+        for i, uid in enumerate(uids):
+            parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            self.addCleanup(parent.close)
+            p = self.launch(uid, ["-c", script, str(code_dir), paths[i], canonical(paths),
+                                  domain, canonical(command)], child)
+            out, err = p.communicate(timeout=10)
+            self.assertEqual(p.returncode, 0, err.decode())
+            outputs.append(json.loads(out))
+        parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.addCleanup(parent.close)
+        verifier = """
+import os,sys,json
+sys.path.insert(0,sys.argv[1])
+from constitutional import root_signatures
+paths,domain,raw,keys=sys.argv[2:]
+assert all(not os.access(p,os.R_OK) for p in json.loads(paths))
+cmd=json.loads(raw)
+records=json.loads(keys)
+root={'members':{str(i):v['public'] for i,v in enumerate(records)}}
+signatures={str(i):v['signature'] for i,v in enumerate(records)}
+three={k:signatures[k] for k in ('0','1','2')}
+two={k:signatures[k] for k in ('0','1')}
+assert root_signatures(root,domain,cmd,three)
+assert not root_signatures(root,domain,cmd,two)
+assert not root_signatures(root,domain,dict(cmd,synthetic=False),three)
+"""
+        p = self.launch(65524, ["-c", verifier, str(code_dir), canonical(paths), domain,
+                                canonical(command), canonical(outputs)], child)
+        _, err = p.communicate(timeout=15)
+        self.assertEqual(p.returncode, 0, err.decode())
+
+
 if __name__ == "__main__":
     unittest.main()
