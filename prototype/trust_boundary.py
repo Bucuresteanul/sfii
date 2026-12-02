@@ -70,13 +70,52 @@ def provision_witness(path):
     retain(path, {"seq": 0, "head": GENESIS})
 
 
+def _prepared(path):
+    marker = Path(str(path) + ".prepared")
+    if not marker.exists():
+        return None
+    record = strict_load(marker.read_text(encoding="utf-8"))
+    if not _valid_prepare(record):
+        raise IntegrityError("invalid prepared marker")
+    return record
+
+
+def _valid_prepare(record):
+    if not isinstance(record, dict) or set(record) != {"pre", "tip", "id", "request_hash"}:
+        return False
+    for name in ("pre", "tip"):
+        value = record[name]
+        if (not isinstance(value, dict) or set(value) != {"seq", "head"}
+                or type(value["seq"]) is not int or value["seq"] < 1
+                or not valid_tag(value["head"])):
+            return False
+    return (record["tip"]["seq"] == record["pre"]["seq"] + 1
+            and isinstance(record["id"], str)
+            and re.fullmatch(r"[0-9a-f]{32}", record["id"]) is not None
+            and valid_tag(record["request_hash"]))
+
+
 def witness_step(path, request):
     anchor = strict_load(Path(path).read_text(encoding="utf-8"))
     if (set(anchor) != {"seq", "head"} or type(anchor["seq"]) is not int
             or anchor["seq"] < 0 or not valid_tag(anchor["head"])):
         raise IntegrityError("invalid retained checkpoint")
+    prepared = _prepared(path)
     if request == {"op": "get"}:
         return anchor
+    if request == {"op": "prepared"}:
+        return {"record": prepared}
+    if set(request) == {"op", "record"} and request["op"] == "prepare":
+        record = request["record"]
+        if not _valid_prepare(record) or record["pre"] != anchor:
+            return {"ok": False}
+        if prepared is not None:
+            if prepared["tip"]["seq"] > anchor["seq"]:
+                return {"ok": prepared == record}
+            if prepared["tip"]["seq"] == anchor["seq"] and prepared["tip"] != anchor:
+                return {"ok": False}
+        retain(Path(str(path) + ".prepared"), record)
+        return {"ok": True}
     if set(request) != {"op", "view"} or request["op"] != "advance":
         return {"ok": False}
     view = request["view"]
@@ -89,6 +128,12 @@ def witness_step(path, request):
             or not valid_tag(view["head"])
             or (view["seq"] == anchor["seq"] and view["head"] != anchor["head"])):
         return {"ok": False}
+    if prepared is not None:
+        if prepared["tip"]["seq"] > anchor["seq"]:
+            if prepared["pre"] != anchor or prepared["tip"] != {"seq": view["seq"], "head": view["head"]}:
+                return {"ok": False}
+        elif prepared["tip"]["seq"] == anchor["seq"] and prepared["tip"] != anchor:
+            return {"ok": False}
     retain(path, {"seq": view["seq"], "head": view["head"]})
     return {"ok": True}
 
