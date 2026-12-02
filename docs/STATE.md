@@ -18,6 +18,7 @@
 - this repository as a public architecture record
 - synthetic policy comparator, transactional authority store and authenticated journal
 - Linux distinct-UID reference boundary with restricted Unix IPC and independent retained checkpoint witness
+- durable synthetic request intents and idempotent authenticated receipts, crash reconciliation, exact-anchor backup restoration, and deterministic synthetic dissent synthesis
 - automated reference and cross-process tests; see [verification record](../prototype/VERIFICATION.md)
 
 ## Proposed, Not Implemented
@@ -56,7 +57,7 @@ The current question is:
 
 ## Next Bounded Milestone
 
-Complete the existing synthetic reference workflow, including independently reviewed trust-boundary controls, verifiable recovery and human approval semantics. Keep:
+Complete the existing synthetic reference workflow, including independently reviewed trust-boundary controls, off-host recovery and human approval semantics. Keep:
 
 - evidence
 - recommendation
