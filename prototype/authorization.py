@@ -170,7 +170,7 @@ class Authorization:
                 return None, "NOT_READY"
             except (ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
                 return None, "MALFORMED_AUTHORIZATION"
-        return self.store._apply(evaluate, body, request_id, before_commit)
+        return self.store._apply(evaluate, body, request_id, before_commit, "synthetic-authorization")
 
     @staticmethod
     def _verify(key, domain, cmd, signature):
