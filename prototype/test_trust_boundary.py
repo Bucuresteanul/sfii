@@ -281,6 +281,65 @@ class LinuxBoundaryTests(unittest.TestCase):
         self.assertEqual(self.exchange(packet), receipt)
         self.assertEqual(self.store.snapshot()["version"], 1)
 
+    def test_ed25519_private_custodies_and_public_verifier_separate_uids(self):
+        base = Path(self.tmp.name)
+        code_dir = base / "code"
+        for name in ("authorization.py", "cryptographic_authority.py"):
+            target = code_dir / name
+            shutil.copyfile(ROOT / name, target)
+            target.chmod(0o644)
+        paths = []
+        uids = (65531, 65530)
+        for uid in uids:
+            directory = base / ("signer-" + str(uid))
+            directory.mkdir(mode=0o700)
+            os.chown(directory, uid, uid)
+            paths.append(directory / "private.pem")
+        command = {"synthetic": True, "decision_id": "SYNTHETIC-D3-001", "request_id": "a"*32}
+        domain = "test-custody"
+        script = """
+import os,sys,subprocess
+from pathlib import Path
+sys.path.insert(0,sys.argv[1])
+from cryptographic_authority import message
+import json
+path,other,domain,raw=sys.argv[2:]
+assert not os.access(other,os.R_OK)
+subprocess.run(['/usr/bin/openssl','genpkey','-algorithm','ED25519','-out',path],check=True)
+os.chmod(path,0o600)
+msg=Path(path).with_suffix('.message')
+msg.write_bytes(message(domain,json.loads(raw)))
+pub=subprocess.check_output(['/usr/bin/openssl','pkey','-in',path,'-pubout','-outform','DER'])[-32:].hex()
+sig=subprocess.check_output(['/usr/bin/openssl','pkeyutl','-sign','-inkey',path,'-rawin','-in',str(msg)]).hex()
+print(json.dumps({'public':pub,'signature':sig}))
+"""
+        outputs = []
+        for i, uid in enumerate(uids):
+            parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            self.addCleanup(parent.close)
+            p = self.launch(uid, ["-c", script, str(code_dir), str(paths[i]), str(paths[1-i]),
+                                  domain, canonical(command)], child)
+            out, err = p.communicate(timeout=10)
+            self.assertEqual(p.returncode, 0, err.decode())
+            outputs.append(json.loads(out))
+        parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.addCleanup(parent.close)
+        verifier = """
+import os,sys,json
+sys.path.insert(0,sys.argv[1])
+from cryptographic_authority import verify
+a,b,domain,raw,keys=sys.argv[2:]
+assert not os.access(a,os.R_OK) and not os.access(b,os.R_OK)
+cmd=json.loads(raw)
+for record in json.loads(keys):
+    assert verify(bytes.fromhex(record['public']),domain,cmd,record['signature'])
+    assert not verify(bytes.fromhex(record['public']),domain,dict(cmd,synthetic=False),record['signature'])
+"""
+        p = self.launch(65529, ["-c", verifier, str(code_dir), str(paths[0]), str(paths[1]),
+                                domain, canonical(command), canonical(outputs)], child)
+        _, err = p.communicate(timeout=15)
+        self.assertEqual(p.returncode, 0, err.decode())
+
 
 if __name__ == "__main__":
     unittest.main()
