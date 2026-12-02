@@ -40,7 +40,7 @@ def run_witness(parent, child, path):
     witness_loop(child, path)
 
 
-class CryptoTests(unittest.TestCase):
+class CryptoFixture:
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -61,6 +61,7 @@ class CryptoTests(unittest.TestCase):
         envelope = json.loads((ROOT.parent / "specs" / "example-d3-synthetic.json").read_text())
         envelope["dissent"] = []
         envelope["credential_registry"] = self.registry
+        self.configure_envelope(envelope)
         self.store.initialize(envelope)
         self.anchor = self.base / "anchor"
         self.intent = self.base / "intent"
@@ -76,6 +77,9 @@ class CryptoTests(unittest.TestCase):
         self.now = 1000
         self.auth = self.adapter()
         self.counter = 0
+
+    def configure_envelope(self, envelope):
+        pass
 
     def stop(self):
         self.witness.close()
@@ -185,6 +189,8 @@ class CryptoTests(unittest.TestCase):
                          original=read_prepared(self.witness, original=True))
         return rid, canonical(cmd), self.dual("incident-resolution", cmd)
 
+
+class CryptoTests(CryptoFixture, unittest.TestCase):
     def test_public_only_complete_lifecycle(self):
         self.ready()
         self.assertEqual(self.store.snapshot()["envelope"]["authorization_lifecycle"]["state"], "ready")
