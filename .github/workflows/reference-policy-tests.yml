@@ -30,4 +30,4 @@ jobs:
 
       - name: Run reference policy tests
         working-directory: prototype
-        run: python -m unittest -v test_policy_gate.py
+        run: python -m unittest discover -v
