@@ -322,3 +322,7 @@ The existing reference prototype now includes a D3-only synthetic dual-identity 
 ### Sovereign cryptographic authority (PR #1 candidate)
 
 The D3 reference lifecycle now also has a public-key mode: trusted genesis pins a synthetic Ed25519 credential registry; separate role/device signatures bind state, policy, credential epoch, request and time. Dual-approved rotation requires possession proofs for replacement keys; retired keys cannot return. Dual-approved revocation freezes the affected registry, and credential changes invalidate existing cycles. An explicit dual-signed quarantine can resolve a witnessed but indeterminate authority operation without replay or claiming abort. The original intent and replacement branch remain recorded. This is local synthetic research, not a production authority or an execution capability. Legacy HMAC approval fixtures remain for regression only on envelopes without a public registry.
+
+### Sovereign constitutional resilience (PR #1 candidate)
+
+A synthetic immutable four-member recovery root separates deny-only emergency freezing from delayed 3-of-4 credential recovery. A root quorum can quarantine an uncertain prepared operation even when operational keys are lost; it cannot grant execution or amend its own membership or threshold. Prior and prospective cancelled keys are retired; existing readiness is invalidated. The D4 sovereign-change procedure is specified in [Governance](docs/GOVERNANCE.md) as design only. No real D4 transition, family data, off-host recovery or independent audit is claimed.
