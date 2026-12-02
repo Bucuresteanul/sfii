@@ -68,3 +68,7 @@ Complete the existing synthetic reference workflow, including independently revi
 separate and auditable.
 
 The milestone is complete when additional architecture detail has low probability of changing the governance or safety design materially.
+
+## Synthetic authorization lifecycle (PR #1 candidate)
+
+Implemented: D3-only readiness record, independent fixture identity/device credentials, signed request IDs and exact state/action binding, trusted-clock cooling-off and expiry, revocation, evidence-triggered invalidation, recoverable authority transitions, and separately witnessed prospective commit tips. No executable authorization is produced. The stored readiness state and past receipts are not current grants. D4, real human identity and devices, operational trusted time, asymmetric signatures and execution remain unimplemented. See the prototype verification record and PR #1 for exact test evidence.
