@@ -162,6 +162,9 @@ class PublicAuthorization(Authorization):
                     return None, "CREDENTIAL_CHANGE_DENIED"
                 updated["epoch"] += 1
                 validate_registry(updated)
+                if "constitutional_root" in envelope:
+                    from constitutional import validate_root
+                    validate_root(envelope["constitutional_root"], updated)
                 out = copy.deepcopy(envelope)
                 out["credential_registry"] = updated
                 cycle = out.get("authorization_lifecycle")
