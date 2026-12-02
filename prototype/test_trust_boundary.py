@@ -5,14 +5,14 @@ import os
 import shutil
 import socket
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from authority_store import AuthorityStore, IntegrityError, canonical
-from trust_boundary import provision_witness, serve_one, sync_checkpoint
+from trust_boundary import BoundarySession, launch_isolated, provision_witness, sync_checkpoint
 
 ROOT = Path(__file__).resolve().parent
 AGENT_UID = 65534
@@ -97,14 +97,10 @@ class LinuxBoundaryTests(unittest.TestCase):
         self.witness_script = public / "trust_boundary.py"
         self.witness, self.witness_proc = self.start_witness()
         sync_checkpoint(self.store, self.witness)
+        self.session = BoundarySession(self.store, self.witness)
 
     def launch(self, uid, args, child):
-        p = subprocess.Popen(
-            [shutil.which("setpriv"), "--reuid=" + str(uid), "--regid=" + str(uid),
-             "--clear-groups", "--no-new-privs", sys.executable, "-I", *args],
-            pass_fds=(child.fileno(),), cwd="/", env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        child.close()
+        p = launch_isolated(uid, args, child)
         self.addCleanup(self.stop, p)
         return p
 
@@ -143,7 +139,7 @@ class LinuxBoundaryTests(unittest.TestCase):
 
     def exchange(self, raw, mode="normal"):
         parent, p = self.agent(raw, mode)
-        result = serve_one(self.store, parent, self.witness)
+        result = self.session.handle(parent)
         out, err = p.communicate(timeout=5)
         self.assertEqual(p.returncode, 0, err.decode())
         self.assertEqual(json.loads(out), result)
@@ -205,7 +201,7 @@ class LinuxBoundaryTests(unittest.TestCase):
         parent, p = self.agent(self.request(lambda e: e["evidence"].append(
             {"ref": "synthetic", "classification": "UNKNOWN"})))
         with self.assertRaises(OSError):
-            serve_one(self.store, parent, self.witness)
+            self.session.handle(parent)
         self.assertEqual(self.store.snapshot()["version"], 0)
 
     def test_missing_checkpoint_not_silently_reset(self):
@@ -213,6 +209,33 @@ class LinuxBoundaryTests(unittest.TestCase):
         with self.assertRaises((OSError, EOFError)):
             sync_checkpoint(self.store, self.witness)
         self.assertFalse(self.anchor.exists())
+
+    def test_duplicate_keys_rejected_across_boundary(self):
+        result = self.exchange('{"version":0,"version":1,"proposal":{}}')
+        self.assertFalse(result["accepted"])
+        self.assertEqual(self.store.snapshot()["version"], 0)
+
+    def test_postcommit_witness_failure_latches_and_withholds_reply(self):
+        raw = self.request(lambda e: e["evidence"].append(
+            {"ref": "synthetic", "classification": "UNKNOWN"}))
+        parent, p = self.agent(raw)
+        submit = self.store.submit
+        def fail_after_commit(payload):
+            result = submit(payload)
+            self.witness.close()
+            return result
+        with patch.object(self.store, "submit", side_effect=fail_after_commit):
+            with self.assertRaises(OSError):
+                self.session.handle(parent)
+        out, _ = p.communicate(timeout=5)
+        self.assertEqual(out.strip(), b"")
+        self.assertTrue(self.session.failed)
+        self.assertEqual(self.store.snapshot()["version"], 1)
+        other, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        with child:
+            with self.assertRaises(IntegrityError):
+                self.session.handle(other)
+        self.assertEqual(self.store.snapshot()["version"], 1)
 
 
 if __name__ == "__main__":
