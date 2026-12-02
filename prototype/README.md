@@ -67,7 +67,7 @@ No baseline governance violation detected by this reference gate.
 ## Tests
 
 ```bash
-python -m unittest -v test_policy_gate test_authority_store
+python -m unittest -v test_policy_gate test_authority_store test_recovery
 ```
 
 The initial test set covers:
@@ -100,3 +100,7 @@ sudo -n env SFII_REQUIRE_ISOLATION=1 "$(command -v python)" -m unittest -v test_
 ````
 
 Do not run privileged unreviewed code on a personal or production machine. CI uses ephemeral Linux runners and synthetic data only. This is a local reference boundary, not a general sandbox, operational custody service or real authorization system. The witness detects divergence from retained checkpoint metadata but trusts the custodian's authenticated journal view. See [Verification Record](./VERIFICATION.md) for limitations.
+
+## Synthetic continuity and synthesis
+
+`Recovery` adds authenticated durable intentions, request IDs, reconciliation and exact-anchor backup restoration. The optional recovery mode of `BoundarySession` accepts a JSON packet containing only `request_id` and `request`. It never exposes backup or recovery commands to the agent. Use only a sole trusted writer, and provision explicitly. Never blindly retry after an uncertain outcome. `synthesis.py` aggregates a complete synthetic roster and preserves severe dissent even when outvoted; the resulting package is advisory only. See the verification record for remaining failure modes and boundaries.
