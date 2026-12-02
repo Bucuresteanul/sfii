@@ -40,4 +40,11 @@ def synthesize(snapshot, roster, reports):
                "base_digest": digest(baseline), "reports": report_refs, "votes": votes,
                "dissent": proposal["dissent"], "requires_escalation": bool(severe),
                "authorization": "NONE"}
-    return {"proposal": proposal, "human_review_package": package}
+    package_hash = digest(package)
+    proposal["evidence"].append({"ref": "synthetic-review-sha256:" + package_hash,
+                                 "classification": "INFERENCE"})
+    if check_agent_revision(baseline, proposal):
+        raise ValueError("invalid synthesized package reference")
+    # Detach returned data from untrusted input references.
+    return json.loads(canonical({"proposal": proposal, "human_review_package": package,
+                                 "package_hash": package_hash}))
