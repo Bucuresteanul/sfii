@@ -30,4 +30,9 @@ jobs:
 
       - name: Run reference policy tests
         working-directory: prototype
-        run: python -m unittest discover -v
+        run: python -m unittest -v test_policy_gate test_authority_store
+
+      # Hosted ephemeral Linux runner; no production keys or secrets.
+      - name: Mandatory Linux process boundary tests
+        working-directory: prototype
+        run: sudo -n env SFII_REQUIRE_ISOLATION=1 "$(command -v python)" -m unittest -v test_trust_boundary
