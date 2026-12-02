@@ -93,7 +93,7 @@ class AuthorityStore:
     def initialize(self, envelope):
         """Trusted provisioning only; never exposed on the agent interface."""
         frozen = strict_load(canonical(envelope))
-        if (frozen.get("synthetic") is not True
+        if ("authorization_lifecycle" in frozen or frozen.get("synthetic") is not True
                 or frozen.get("status") not in {"draft", "research"}
                 or frozen.get("execution_policy", {}).get("enabled") is not False
                 or check_agent_revision(frozen, frozen)):
@@ -105,13 +105,14 @@ class AuthorityStore:
             self._append(db, GENESIS, 1, "GENESIS", "PROVISIONED", 0, frozen)
         self._transaction(op)
 
-    def _append(self, db, prev, seq, kind, reason, version, envelope, request_hash=None, request_id=None):
+    def _append(self, db, prev, seq, kind, reason, version, envelope, request_hash=None, request_id=None, request_kind="research"):
         event = {"seq": seq, "prev": prev, "policy": self._policy,
                  "kind": kind, "reason": reason, "version": version,
                  "decision_id": envelope["decision_id"], "state_hash": digest(envelope),
                  "request_hash": request_hash}
         if request_id is not None:
             event["request_id"] = request_id
+            event["request_kind"] = request_kind
         tag = mac(self._journal_key, "sfii-journal-v1", event)
         db.execute("INSERT INTO journal VALUES (?, ?, ?)", (seq, canonical(event), tag))
         return tag
@@ -175,7 +176,8 @@ class AuthorityStore:
             if event.get("request_id") == request_id:
                 return {"accepted": event["kind"] == "ACCEPT", "reason": event["reason"],
                         "version": event["version"], "journal_seq": event["seq"],
-                        "journal_head": tag, "request_hash": event["request_hash"]}
+                        "journal_head": tag, "request_hash": event["request_hash"],
+                        "request_kind": event.get("request_kind", "research")}
         return None
 
     def receipt(self, request_id):
@@ -184,7 +186,7 @@ class AuthorityStore:
             return self._receipt(db, request_id)
         return self._transaction(op)
 
-    def _apply(self, evaluate, raw, request_id=None, before_commit=None):
+    def _apply(self, evaluate, raw, request_id=None, before_commit=None, request_kind="research"):
         # Do not retain potentially hostile text or oversized payloads.
         try:
             request_hash = (hashlib.sha256(raw.encode()).hexdigest()
@@ -196,9 +198,9 @@ class AuthorityStore:
             if request_id is not None:
                 prior = self._receipt(db, request_id)
                 if prior is not None:
-                    if prior["request_hash"] != request_hash:
+                    if prior["request_hash"] != request_hash or prior["request_kind"] != request_kind:
                         raise IntegrityError("request identifier collision")
-                    return {k: v for k, v in prior.items() if k != "request_hash"}
+                    return {k: v for k, v in prior.items() if k not in {"request_hash", "request_kind"}}
             replacement, reason = evaluate(version, envelope)
             accepted = replacement is not None
             if accepted:
@@ -208,7 +210,7 @@ class AuthorityStore:
                            (version, canonical(envelope)))
             tag = self._append(db, head, seq + 1,
                                "ACCEPT" if accepted else "REJECT",
-                               reason, version, envelope, request_hash, request_id)
+                               reason, version, envelope, request_hash, request_id, request_kind)
             result = {"accepted": accepted, "reason": reason, "version": version,
                       "journal_seq": seq + 1, "journal_head": tag}
             if before_commit is not None:
@@ -242,6 +244,8 @@ class AuthorityStore:
                 if "authorization_lifecycle" in envelope:
                     from authorization import invalidate_on_research
                     proposal = invalidate_on_research(proposal)
+                    if len(canonical(proposal).encode()) > LIMIT:
+                        return None, "STATE_LIMIT"
                 return proposal, "RESEARCH_APPEND"
             except (ValueError, TypeError, RecursionError, UnicodeError):
                 return None, "MALFORMED_REQUEST"
@@ -277,7 +281,7 @@ class AuthorityStore:
             except (ValueError, TypeError, RecursionError, UnicodeError):
                 return None, "MALFORMED_COMMAND"
         payload = canonical({"kind": "authority-transition", "raw": raw, "signature": signature}) if request_id is not None else raw
-        return self._apply(evaluate, payload, request_id, before_commit)
+        return self._apply(evaluate, payload, request_id, before_commit, "authority-transition")
 
     def audit(self):
         """Trusted audit reader; no raw rejected request payload is persisted."""
