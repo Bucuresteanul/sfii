@@ -273,7 +273,7 @@ class Recovery:
             if cycle is not None:
                 cycle["state"] = "invalidated"
                 cycle["invalidated_by"] = "INCIDENT_QUARANTINE"
-                cycle["last_time"] = cmd["issued_at"]
+                cycle["last_time"] = max(cycle["last_time"], cmd["issued_at"])
             # Unknown credential mutation could have revoked a credential.
             # Do not silently restore its authority from an older copy.
             if old_kind == "credential-change":
