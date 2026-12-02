@@ -113,4 +113,4 @@ The architecture should not be described as verified merely because the schema, 
 
 A test becomes **PASSED** only when a functioning implementation executes the scenario and preserves evidence of the result.
 
-Until then, every test in this file remains **NOT RUN**.
+Tests without demonstrated evidence remain **NOT RUN**. The synthetic reference evidence is recorded in [Prototype Verification](../prototype/VERIFICATION.md). As of the PR #1 candidate, V-001 is demonstrated at reference level; V-002 and V-003 have process-boundary and persistent dissent evidence but still require actual retrieval/model and multi-agent synthesis workflows. V-010 has authenticated journal and separate retained-checkpoint rollback detection evidence, not independent backup reconstruction or post-execution recovery. No system-level acceptance or production authorization is implied.
