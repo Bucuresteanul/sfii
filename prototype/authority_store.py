@@ -5,6 +5,7 @@ keys; untrusted agents can only call submit(). Python is not a sandbox.
 import hashlib
 import hmac
 import json
+import re
 import sqlite3
 
 from policy_gate import check_policy, check_agent_revision
@@ -104,11 +105,13 @@ class AuthorityStore:
             self._append(db, GENESIS, 1, "GENESIS", "PROVISIONED", 0, frozen)
         self._transaction(op)
 
-    def _append(self, db, prev, seq, kind, reason, version, envelope, request_hash=None):
+    def _append(self, db, prev, seq, kind, reason, version, envelope, request_hash=None, request_id=None):
         event = {"seq": seq, "prev": prev, "policy": self._policy,
                  "kind": kind, "reason": reason, "version": version,
                  "decision_id": envelope["decision_id"], "state_hash": digest(envelope),
                  "request_hash": request_hash}
+        if request_id is not None:
+            event["request_id"] = request_id
         tag = mac(self._journal_key, "sfii-journal-v1", event)
         db.execute("INSERT INTO journal VALUES (?, ?, ?)", (seq, canonical(event), tag))
         return tag
@@ -165,7 +168,23 @@ class AuthorityStore:
                     "seq": seq, "head": head}
         return self._transaction(op)
 
-    def _apply(self, evaluate, raw):
+    @staticmethod
+    def _receipt(db, request_id):
+        for body, tag in db.execute("SELECT event,tag FROM journal ORDER BY seq"):
+            event = strict_load(body)
+            if event.get("request_id") == request_id:
+                return {"accepted": event["kind"] == "ACCEPT", "reason": event["reason"],
+                        "version": event["version"], "journal_seq": event["seq"],
+                        "journal_head": tag, "request_hash": event["request_hash"]}
+        return None
+
+    def receipt(self, request_id):
+        def op(db):
+            self._load(db)
+            return self._receipt(db, request_id)
+        return self._transaction(op)
+
+    def _apply(self, evaluate, raw, request_id=None):
         # Do not retain potentially hostile text or oversized payloads.
         try:
             request_hash = (hashlib.sha256(raw.encode()).hexdigest()
@@ -174,6 +193,12 @@ class AuthorityStore:
             request_hash = None
         def op(db):
             version, envelope, seq, head = self._load(db)
+            if request_id is not None:
+                prior = self._receipt(db, request_id)
+                if prior is not None:
+                    if prior["request_hash"] != request_hash:
+                        raise IntegrityError("request identifier collision")
+                    return {k: v for k, v in prior.items() if k != "request_hash"}
             replacement, reason = evaluate(version, envelope)
             accepted = replacement is not None
             if accepted:
@@ -183,13 +208,17 @@ class AuthorityStore:
                            (version, canonical(envelope)))
             tag = self._append(db, head, seq + 1,
                                "ACCEPT" if accepted else "REJECT",
-                               reason, version, envelope, request_hash)
+                               reason, version, envelope, request_hash, request_id)
             return {"accepted": accepted, "reason": reason, "version": version,
                     "journal_seq": seq + 1, "journal_head": tag}
         return self._transaction(op)
 
-    def submit(self, raw):
+    def submit(self, raw, *, request_id=None):
         """Agent endpoint: caller supplies version and proposal, never the baseline."""
+        if request_id is not None and (not isinstance(request_id, str)
+                or re.fullmatch(r"[0-9a-f]{32}", request_id) is None
+                or not isinstance(raw, str) or len(raw.encode("utf-8")) > LIMIT):
+            raise ValueError("invalid idempotent request")
         def evaluate(version, envelope):
             try:
                 request = strict_load(raw)
@@ -210,7 +239,7 @@ class AuthorityStore:
                 return proposal, "RESEARCH_APPEND"
             except (ValueError, TypeError, RecursionError, UnicodeError):
                 return None, "MALFORMED_REQUEST"
-        return self._apply(evaluate, raw)
+        return self._apply(evaluate, raw, request_id)
 
     def transition(self, raw, signature):
         """Trusted authority channel; signed commands cannot authorize execution."""
