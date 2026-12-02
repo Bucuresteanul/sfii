@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from authority_store import AuthorityStore, IntegrityError, canonical
+from authority_store import AuthorityStore, IntegrityError, canonical, digest
 from recovery import Recovery, tip
 from synthesis import synthesize
 from trust_boundary import BoundarySession, provision_witness, witness_loop
@@ -219,7 +219,11 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(package["dissent"][:-1], self.baseline["dissent"])
         self.assertTrue(self.rec.submit(RID, canonical({"version": s["version"],
                     "proposal": result["proposal"]}))["accepted"])
-        self.assertEqual(self.store.snapshot()["envelope"]["dissent"], package["dissent"])
+        stored = self.store.snapshot()["envelope"]
+        self.assertEqual(stored["dissent"], package["dissent"])
+        self.assertEqual(result["package_hash"], digest(package))
+        self.assertIn({"ref": "synthetic-review-sha256:" + digest(package), "classification": "INFERENCE"},
+                      stored["evidence"])
 
     def test_synthesis_missing_report_blocks(self):
         with self.assertRaises(ValueError):
