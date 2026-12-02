@@ -92,7 +92,7 @@ class Recovery:
     def transition(self, request_id, raw, signature):
         payload = canonical({"kind": "authority-transition", "raw": raw, "signature": signature})
         return self._run(request_id, payload, lambda callback: self.store.transition(
-            raw, signature, request_id=request_id, before_commit=callback), authority=True)
+            raw, signature, request_id=request_id, before_commit=callback), authority=True, request_kind="authority-transition")
 
     def authorize(self, lifecycle, request_id, raw, signature, device_signature):
         from authorization import payload
@@ -101,9 +101,9 @@ class Recovery:
             raise ValueError("invalid lifecycle custody")
         body = payload(raw, signature, device_signature)
         return self._run(request_id, body, lambda callback: lifecycle.command(raw, signature,
-            device_signature, request_id=request_id, before_commit=callback), authority=True)
+            device_signature, request_id=request_id, before_commit=callback), authority=True, request_kind="synthetic-authorization")
 
-    def _run(self, request_id, raw, operation, *, authority=False):
+    def _run(self, request_id, raw, operation, *, authority=False, request_kind="research"):
         if not isinstance(raw, str) or len(raw.encode("utf-8")) > LIMIT:
             raise ValueError("invalid request payload")
         if not isinstance(request_id, str) or not ID.fullmatch(request_id):
@@ -112,11 +112,11 @@ class Recovery:
         request_hash = sha(raw)
         prior = self.store.receipt(request_id)
         if prior is not None:
-            if prior["request_hash"] != request_hash:
+            if prior["request_hash"] != request_hash or prior["request_kind"] != request_kind:
                 raise IntegrityError("request identifier collision")
-            return {k: v for k, v in prior.items() if k != "request_hash"}
+            return {k: v for k, v in prior.items() if k not in {"request_hash", "request_kind"}}
         record = {"status": "pending", "pre": pre, "id": request_id,
-                  "request_hash": request_hash, "authority": authority}
+                  "request_hash": request_hash, "authority": authority, "request_kind": request_kind}
         self._write(record)
         def prepare(result):
             marker = {"pre": pre, "tip": {"seq": result["journal_seq"], "head": result["journal_head"]},
@@ -164,6 +164,7 @@ class Recovery:
             if record.get("authority") and (not active_prepare or prepared["tip"] != current):
                 raise IntegrityError("missing or divergent authority prepare")
             if (receipt["request_hash"] != record["request_hash"]
+                    or receipt["request_kind"] != record.get("request_kind", "research")
                     or receipt["journal_seq"] != pre["seq"] + 1
                     or current != {"seq": receipt["journal_seq"], "head": receipt["journal_head"]}
                     or not self.store.verify_checkpoint(pre["seq"], pre["head"])
