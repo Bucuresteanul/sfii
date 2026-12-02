@@ -13,6 +13,7 @@ import subprocess
 import shutil
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 from authority_store import GENESIS, LIMIT, IntegrityError, canonical, strict_load
@@ -94,7 +95,7 @@ def witness_step(path, request):
 
 def witness_loop(channel, path):
     with channel:
-        channel.settimeout(10)
+        channel.settimeout(None)
         while True:
             try:
                 request = receive(channel)
@@ -175,9 +176,10 @@ class BoundarySession:
         self._store = store
         self._witness = witness
         self.failed = False
+        self._lock = threading.Lock()
 
     def handle(self, agent):
-        with agent:
+        with agent, self._lock:
             if self.failed:
                 raise IntegrityError("session latched closed")
             try:
