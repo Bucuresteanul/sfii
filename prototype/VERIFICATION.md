@@ -56,3 +56,52 @@ demonstrated. V-002 and V-003 also remain open at system level.
 
 A successful comparator result is not an approval, a signature, a provenance
 attestation or an execution authorization. No external actions are performed.
+
+## Synthetic authority custody and controlled transitions
+
+`authority_store.py` is a single-decision service component, using only Python
+standard-library SQLite and HMAC-SHA256. It consumes the existing decision
+envelope and policy comparator, not a second authority model. An independently
+controlled host provisions the baseline and holds distinct authority and
+journal keys. The agent interface receives only a version and proposed envelope.
+A trusted authority channel authenticates commands bound to decision ID,
+current version, state digest, policy version and next state.
+
+Allowed transitions are restricted to draft/research/review/awaiting_approval
+and rejection; there is no authorized or executing transition. High/critical
+unresolved dissent blocks entry to awaiting_approval. Research entries are
+append-only, validated structurally and newly submitted dissent cannot be
+marked resolved. Evidence classifications remain unverified claims.
+
+SQLite serializes updates; the decision and authenticated journal entry commit
+together. Rejections preserve state and append a fixed reason, policy, version,
+state hash and bounded request hash. Raw rejected payloads are not stored.
+Journal verification detects alteration; an independently retained sequence/tag
+checkpoint can detect truncation, but automatic external checkpoint custody
+and recovery are not implemented.
+
+### Verification mapping
+
+- V-001: persisted synthetic D3 baseline, downgrade rejection, reopen and audit,
+  stale/concurrent revision rejection, authority command binding.
+- V-002: retrieved instruction represented as inert evidence text; policy
+  manipulation rejected. No real model, retrieval or connector boundary tested.
+- V-003: existing dissent preserved, new pre-resolved dissent rejected,
+  unresolved high dissent blocks approval-stage transition. No actual
+  multi-agent synthesis or provenance attestation tested.
+- Partial V-010: journal tampering/truncation detection and atomic rollback;
+  independent backup and disaster recovery remain open.
+
+`test_authority_store.py` defines 23 scenarios in addition to the existing
+21 comparator/gate cases. The workflow discovers both suites. Check the CI
+record for the exact revision before claiming PASS.
+
+### Explicit trust and claim limits
+
+This is a synthetic reference implementation, not independently deployed
+custody, a hardened process boundary, a production signing service or a human
+identity proof. HMAC test fixture keys are public and have no operational use.
+Agent code must not share the trusted host, database or key access. Whole-store
+rollback, host compromise, identity proof, real signatures, key rotation,
+external checkpoint distribution, full schema validation and D3 approval
+enforcement remain unresolved. No external actions or real family data.
