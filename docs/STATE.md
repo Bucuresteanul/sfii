@@ -24,7 +24,7 @@
 ## Proposed, Not Implemented
 
 - dedicated sovereign infrastructure
-- cryptographic governance
+- production cryptographic governance and independent root recovery
 - multi-signature control
 - trusted-device authorization
 - cooling-off enforcement
@@ -71,4 +71,8 @@ The milestone is complete when additional architecture detail has low probabilit
 
 ## Synthetic authorization lifecycle (PR #1 candidate)
 
-Implemented: D3-only readiness record, independent fixture identity/device credentials, signed request IDs and exact state/action binding, trusted-clock cooling-off and expiry, revocation, evidence-triggered invalidation, recoverable authority transitions, and separately witnessed prospective commit tips. No executable authorization is produced. The stored readiness state and past receipts are not current grants. D4, real human identity and devices, operational trusted time, asymmetric signatures and execution remain unimplemented. See the prototype verification record and PR #1 for exact test evidence.
+Implemented: D3-only readiness record, independent fixture identity/device credentials, signed request IDs and exact state/action binding, trusted-clock cooling-off and expiry, revocation, evidence-triggered invalidation, recoverable authority transitions, and separately witnessed prospective commit tips. No executable authorization is produced. The stored readiness state and past receipts are not current grants. D4, real human identity and devices, operational trusted time and execution remain unimplemented. The subsequent public-key mode below supersedes the shared-secret identity assumption for newly provisioned public-registry decisions. See the prototype verification record and PR #1 for exact test evidence.
+
+## Sovereign cryptographic authority (PR #1 candidate)
+
+Implemented: synthetic Ed25519 public-only verification using system OpenSSL, trusted registry at genesis, dual-signed review and credential changes, replacement-key possession proofs, persistent retirement/revocation, epoch binding, local distinct-UID signing/verification experiment, and dual-signed quarantine of indeterminate prepares with a permanent request tombstone and witnessed branch. The verifier receives public keys, not private keys. No real human identity, hardware attestation, production key infrastructure, root recovery/unfreeze, trusted external time, separate physical hosts, or independent audit is established. A revoked or uncertain credential registry fails closed. D3 only; no executable authorization. See exact CI evidence in PR #1.
