@@ -9,6 +9,8 @@ import json
 import os
 import re
 import socket
+import subprocess
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -119,7 +121,7 @@ def sync_checkpoint(store, witness):
         raise IntegrityError("witness refused checkpoint")
 
 
-def serve_one(store, agent, witness):
+def _serve_one(store, agent, witness):
     """One bounded request; no success reply before checkpoint acknowledgement.
     If post-commit witnessing fails, state may have changed: stop, do not retry
     blindly. Reconcile against the retained witness before resuming.
@@ -136,6 +138,53 @@ def serve_one(store, agent, witness):
     sync_checkpoint(store, witness)
     send(agent, result)
     return result
+
+
+def launch_isolated(uid, args, endpoint):
+    """Trusted supervisor helper for Linux reference tests.
+
+    Args and interpreter are selected by the trusted supervisor. Only the
+    designated socket is inherited. No claim of filesystem/network sandboxing
+    beyond UID/DAC and no-new-privileges is made.
+    """
+    if sys.platform != "linux" or os.geteuid() != 0:
+        raise RuntimeError("Linux privileged supervisor required")
+    if type(uid) is not int or uid <= 0 or uid >= 2**31:
+        raise ValueError("non-root UID required")
+    setpriv = shutil.which("setpriv", path="/usr/bin:/bin")
+    if not setpriv:
+        raise RuntimeError("setpriv unavailable")
+    try:
+        return subprocess.Popen(
+            [setpriv, "--reuid=" + str(uid), "--regid=" + str(uid),
+             "--clear-groups", "--no-new-privs", sys.executable, "-I", *args],
+            close_fds=True, pass_fds=(endpoint.fileno(),), cwd="/",
+            env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    finally:
+        endpoint.close()
+
+
+class BoundarySession:
+    """Single-writer reference supervisor; latch closed after uncertain failure.
+
+    A new session requires explicit trusted reconciliation. The latch is
+    in-memory only, not a durable recovery protocol.
+    """
+    def __init__(self, store, witness):
+        self._store = store
+        self._witness = witness
+        self.failed = False
+
+    def handle(self, agent):
+        with agent:
+            if self.failed:
+                raise IntegrityError("session latched closed")
+            try:
+                return _serve_one(self._store, agent, self._witness)
+            except BaseException:
+                self.failed = True
+                raise
 
 
 if __name__ == "__main__":
