@@ -103,6 +103,7 @@ class PublicAuthorization(Authorization):
                 and cmd["state_hash"] == digest(envelope) and cmd["policy"] == self.store._policy
                 and cmd["registry_hash"] == digest(self.registry) and cmd["request_id"] == request_id
                 and type(cmd["issued_at"]) is int and 0 <= now and now-30 <= cmd["issued_at"] <= now
+                and now >= envelope.get("constitutional_time", 0)
                 and (not envelope.get("authorization_lifecycle")
                      or now >= envelope["authorization_lifecycle"]["last_time"]))
 
