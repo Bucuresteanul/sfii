@@ -32,8 +32,8 @@ def read_anchor(witness):
     return a
 
 
-def read_prepared(witness):
-    send(witness, {"op": "prepared"})
+def read_prepared(witness, *, original=False):
+    send(witness, {"op": "original_prepare" if original else "prepared"})
     response = receive(witness)
     if set(response) != {"record"} or (response["record"] is not None
             and not _valid_prepare(response["record"])):
@@ -103,6 +103,15 @@ class Recovery:
         return self._run(request_id, body, lambda callback: lifecycle.command(raw, signature,
             device_signature, request_id=request_id, before_commit=callback), authority=True, request_kind="synthetic-authorization")
 
+    def govern(self, lifecycle, request_id, raw, signatures):
+        from cryptographic_authority import PublicAuthorization
+        if not isinstance(lifecycle, PublicAuthorization) or lifecycle.store is not self.store:
+            raise ValueError("public authority required")
+        body = canonical({"kind": "credential-change", "raw": raw, "signatures": signatures})
+        return self._run(request_id, body, lambda callback: lifecycle.change_credentials(
+            raw, signatures, request_id=request_id, before_commit=callback),
+            authority=True, request_kind="credential-change")
+
     def _run(self, request_id, raw, operation, *, authority=False, request_kind="research"):
         if not isinstance(raw, str) or len(raw.encode("utf-8")) > LIMIT:
             raise ValueError("invalid request payload")
@@ -110,6 +119,8 @@ class Recovery:
             raise ValueError("invalid request id")
         pre = self._clean()
         request_hash = sha(raw)
+        if any(i["id"] == request_id for i in self.store.snapshot()["envelope"].get("abandoned_requests", [])):
+            raise IntegrityError("request permanently quarantined")
         prior = self.store.receipt(request_id)
         if prior is not None:
             if prior["request_hash"] != request_hash or prior["request_kind"] != request_kind:
@@ -136,6 +147,8 @@ class Recovery:
         if record.get("status") == "clean":
             self._clean()
             return {"status": "CLEAN"}
+        if record.get("status") == "resolving":
+            return self._reconcile_resolution(record)
         if record.get("status") != "pending":
             raise IntegrityError("unknown incident state")
         pre = record["pre"]
@@ -174,6 +187,111 @@ class Recovery:
         sync_checkpoint(self.store, self.witness)
         self._write({"status": "clean", "tip": current})
         return result
+
+    def _reconcile_resolution(self, record):
+        current = tip(self.store)
+        anchor = read_anchor(self.witness)
+        original = read_prepared(self.witness, original=True)
+        effective = read_prepared(self.witness)
+        if original != record["original"]:
+            raise IntegrityError("original prepare missing")
+        receipt = self.store.receipt(record["id"])
+        if receipt is None:
+            if current != original["pre"] or anchor != original["pre"]:
+                raise IntegrityError("resolution history divergence")
+            return {"status": "INDETERMINATE_RESOLUTION"}
+        expected = {"pre": original["pre"], "tip": current, "id": record["id"],
+                    "request_hash": record["request_hash"]}
+        if (effective != expected or current != {"seq": receipt["journal_seq"], "head": receipt["journal_head"]}
+                or receipt["request_hash"] != record["request_hash"]
+                or receipt["request_kind"] != "incident-resolution" or not receipt["accepted"]
+                or receipt["reason"] != "UNCERTAIN_QUARANTINED"
+                or anchor not in (original["pre"], current)
+                or not self.store.verify_checkpoint(original["pre"]["seq"], original["pre"]["head"])):
+            raise IntegrityError("resolution receipt divergence")
+        sync_checkpoint(self.store, self.witness)
+        self._write({"status": "clean", "tip": current})
+        return {"status": "QUARANTINED", "receipt": receipt}
+
+    def resolve_indeterminate(self, lifecycle, request_id, raw, signatures):
+        """Explicit dual-approved quarantine, never a replay or claim of abort."""
+        from cryptographic_authority import PublicAuthorization
+        import copy
+        if (not isinstance(lifecycle, PublicAuthorization) or lifecycle.store is not self.store
+                or not isinstance(request_id, str) or not ID.fullmatch(request_id)):
+            raise ValueError("public authority and fresh request ID required")
+        body = canonical({"kind": "incident-resolution", "raw": raw, "signatures": signatures})
+        if len(body.encode()) > LIMIT:
+            raise ValueError("resolution too large")
+        record = self._read()
+        original = read_prepared(self.witness, original=True)
+        if record.get("status") == "pending":
+            if (self.reconcile()["status"] != "INDETERMINATE_PREPARED"
+                    or original is None or original["id"] != record["id"]):
+                raise IntegrityError("no indeterminate prepared operation")
+            old_kind = record["request_kind"]
+        elif record.get("status") == "resolving":
+            if (record["id"] != request_id or record["request_hash"] != sha(body)
+                    or original != record["original"]):
+                raise IntegrityError("resolution retry differs from retained intent")
+            old_kind = record["original_kind"]
+            existing = self._reconcile_resolution(record)
+            if existing["status"] == "QUARANTINED":
+                return existing
+        else:
+            raise IntegrityError("no incident to resolve")
+        if (original is None or original["id"] == request_id
+                or tip(self.store) != original["pre"] or read_anchor(self.witness) != original["pre"]
+                or self.store.receipt(request_id) is not None
+                or self.store.receipt(original["id"]) is not None):
+            raise IntegrityError("incident state or ID conflict")
+        cmd = strict_load(raw)
+        def allowed(version, envelope):
+            return (set(cmd) == {"op", "original", "version", "decision_id", "state_hash",
+                                 "policy", "registry_hash", "request_id", "issued_at"}
+                    and cmd["op"] == "QUARANTINE_UNCERTAIN" and cmd["original"] == original
+                    and lifecycle._registry_allowed(envelope)
+                    and lifecycle.bound(cmd, envelope, version, request_id)
+                    and lifecycle.dual("incident-resolution", cmd, signatures)
+                    and envelope.get("synthetic") is True and envelope["decision_class"] == "D3"
+                    and envelope["execution_policy"]["enabled"] is False
+                    and not any(i["id"] == request_id for i in envelope.get("abandoned_requests", [])))
+        snap = self.store.snapshot()
+        if not allowed(snap["version"], snap["envelope"]):
+            raise IntegrityError("resolution authorization denied")
+        resolving = {"status": "resolving", "id": request_id, "request_hash": sha(body),
+                     "original": original, "original_kind": old_kind}
+        self._write(resolving)
+        def evaluate(version, envelope):
+            if not allowed(version, envelope):
+                raise IntegrityError("resolution binding changed")
+            out = copy.deepcopy(envelope)
+            out.setdefault("abandoned_requests", []).append({
+                "id": original["id"], "prepared": original["tip"], "request_hash": original["request_hash"],
+                "resolution_hash": sha(body), "outcome": "UNKNOWN_QUARANTINED"})
+            cycle = out.get("authorization_lifecycle")
+            if cycle is not None:
+                cycle["state"] = "invalidated"
+                cycle["invalidated_by"] = "INCIDENT_QUARANTINE"
+                cycle["last_time"] = cmd["issued_at"]
+            # Unknown credential mutation could have revoked a credential.
+            # Do not silently restore its authority from an older copy.
+            if old_kind == "credential-change":
+                for role in out["credential_registry"]["roles"].values():
+                    role["revoked"] = True
+                out["credential_registry"]["epoch"] += 1
+            if len(canonical(out).encode()) > LIMIT:
+                raise IntegrityError("resolution state limit")
+            return out, "UNCERTAIN_QUARANTINED"
+        def prepare(result):
+            replacement = {"pre": original["pre"], "tip": {"seq": result["journal_seq"],
+                           "head": result["journal_head"]}, "id": request_id, "request_hash": sha(body)}
+            send(self.witness, {"op": "resolve_prepare", "record": {
+                "original": original, "replacement": replacement}})
+            if receive(self.witness) != {"ok": True}:
+                raise IntegrityError("witness refused quarantine")
+        self.store._apply(evaluate, body, request_id, prepare, "incident-resolution")
+        return self._reconcile_resolution(resolving)
 
     def backup(self, directory):
         """Create a verified SQLite snapshot plus authenticated manifest.
