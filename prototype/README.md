@@ -67,7 +67,7 @@ No baseline governance violation detected by this reference gate.
 ## Tests
 
 ```bash
-python -m unittest -v test_policy_gate test_authority_store test_recovery test_authorization test_cryptographic_authority
+python -m unittest -v test_policy_gate test_authority_store test_recovery test_authorization test_cryptographic_authority test_constitutional
 ```
 
 The initial test set covers:
@@ -112,3 +112,7 @@ Do not run privileged unreviewed code on a personal or production machine. CI us
 ## Synthetic public-key mode
 
 Provision a fresh synthetic D3 envelope with the validated public `credential_registry` at genesis. Do not copy private keys into the store or verifier. `PublicAuthorization` reuses the existing lifecycle; `Recovery.govern` handles dual-signed review, rotation and revocation. Rotation requires proofs of possession from both replacement keys. `Recovery.resolve_indeterminate` accepts only an explicit dual-signed QUARANTINE_UNCERTAIN decision bound to the exact marker, current state, policy, registry and time. It writes a permanent unknown-outcome tombstone and invalidates affected cycles; uncertain credential changes freeze all credentials. It does not replay the original request. After a resolution crash, reconcile the retained receipt or remain blocked; never automatically resubmit. Existing HMAC fixtures continue only for envelopes without a public registry. Use disposable Linux CI only, not a personal or production machine. No executable authority or real family data.
+
+## Synthetic constitutional resilience
+
+At fresh trusted genesis, a synthetic D3 envelope may also pin a `constitutional_root` containing four distinct Ed25519 public keys, threshold 3, delay 120 and TTL 900. Existing envelopes without a root retain their previous behavior; no implicit root migration. `ConstitutionalAuthority` and `Recovery.constitutional` support deny-only emergency freeze, root proposal and delayed confirmation with new-key possession. Root quorum can authorize the existing quarantine path using an exact-marker root-bound command; missing credentials are not silently restored. Never attempt real operations or use production keys. D4 and root replacement are not supported by any executable transition. Read [Governance](../docs/GOVERNANCE.md) and [Verification](VERIFICATION.md) for design and limitations.
