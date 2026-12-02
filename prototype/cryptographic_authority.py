@@ -128,7 +128,11 @@ class PublicAuthorization(Authorization):
                                  "policy", "registry_hash", "request_id", "issued_at"}
                         or not self._registry_allowed(envelope)
                         or not self.bound(cmd, envelope, version, request_id)
-                        or not self.dual("credential-change", cmd, signatures)):
+                        or not isinstance(signatures, dict)
+                        or set(signatures) != ({"primary", "secondary", "replacement"}
+                            if cmd["op"] == "rotate" else {"primary", "secondary"})
+                        or not self.dual("credential-change", cmd,
+                                         {k: signatures[k] for k in ("primary", "secondary")})):
                     return None, "CREDENTIAL_CHANGE_DENIED"
                 if cmd["op"] == "review":
                     if (cmd["role"] != "" or cmd["keys"] != {} or envelope["status"] != "research"
@@ -144,6 +148,12 @@ class PublicAuthorization(Authorization):
                 updated = copy.deepcopy(self.registry)
                 rec = updated["roles"][role]
                 if cmd["op"] == "rotate" and isinstance(cmd["keys"], dict) and set(cmd["keys"]) == {"key", "device_key"}:
+                    proof = signatures["replacement"]
+                    if (not isinstance(proof, dict) or set(proof) != {"identity", "device"}
+                            or not all(isinstance(v, str) and PUBLIC.fullmatch(v) for v in cmd["keys"].values())
+                            or not verify(bytes.fromhex(cmd["keys"]["key"]), "credential-rotation:identity", cmd, proof["identity"])
+                            or not verify(bytes.fromhex(cmd["keys"]["device_key"]), "credential-rotation:device", cmd, proof["device"])):
+                        return None, "REPLACEMENT_POSSESSION_REQUIRED"
                     updated["retired"].extend([rec["key"], rec["device_key"]])
                     rec.update(cmd["keys"])
                 elif cmd["op"] == "revoke" and cmd["keys"] == {}:
