@@ -4,7 +4,7 @@
 **Language:** Python standard library only  
 **External side effects:** None
 
-This prototype tests one narrow governance property:
+This research prototype tests bounded governance properties, including:
 
 > Can a proposed decision envelope weaken SFII's baseline controls without being detected?
 
@@ -67,7 +67,7 @@ No baseline governance violation detected by this reference gate.
 ## Tests
 
 ```bash
-python -m unittest -v test_policy_gate.py
+python -m unittest -v test_policy_gate test_authority_store
 ```
 
 The initial test set covers:
@@ -90,3 +90,13 @@ A `PASS` means only:
 **this small reference gate did not detect one of the governance violations it currently knows how to test.**
 
 It does not mean an action is safe, authorized, correct or production-ready.
+
+## Linux reference boundary
+
+The existing store is exposed to an untrusted process only through a private, bounded JSON Unix socketpair. The trusted supervisor and separate checkpoint witness use different Linux identities; the agent has no custody keys or authority endpoint. The witness retains only checkpoint metadata. On a dedicated disposable Linux test environment with sudo and util-linux setpriv, run:
+
+```bash
+sudo -n env SFII_REQUIRE_ISOLATION=1 "$(command -v python)" -m unittest -v test_trust_boundary
+````
+
+Do not run privileged unreviewed code on a personal or production machine. CI uses ephemeral Linux runners and synthetic data only. This is a local reference boundary, not a general sandbox, operational custody service or real authorization system. The witness detects divergence from retained checkpoint metadata but trusts the custodian's authenticated journal view. See [Verification Record](./VERIFICATION.md) for limitations.
