@@ -262,3 +262,9 @@ A reference implementation should demonstrate that:
 - execution authority expires
 - revocation works
 - audit records remain available after component failure
+
+## Implemented reference boundary (PR #1 candidate)
+
+The synthetic Linux reference supervisor owns the existing AuthorityStore, its two independent HMAC keys and the sole database writer. The agent runs under a distinct non-root UID, without supplementary groups or new privilege acquisition, and receives one private Unix SOCK_SEQPACKET endpoint. Only bounded JSON proposals are dispatched; no authority or execution endpoint is exposed. A second non-root UID retains a checkpoint in its own directory, outside the primary database. The supervisor verifies the journal and presents a verified prefix and tip to the witness, which refuses rollback relative to its retained anchor. A successful response is withheld until checkpoint acknowledgement; an uncertain failure latches the supervisor session closed.
+
+This demonstrates local OS discretionary access control and protocol separation in the tested Linux environment. It does not isolate a compromised root/kernel, sandbox arbitrary network/filesystem access, independently authenticate the journal without trusting the supervisor, or implement real human authorization. The witness is separate process/file custody, not a separate machine or backup. No execution exists. See [prototype](../prototype/README.md) and [verification](../prototype/VERIFICATION.md).
