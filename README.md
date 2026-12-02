@@ -277,7 +277,7 @@ See [Current State](./docs/STATE.md).
 
 ## Reference Prototype
 
-A minimal Python reference gate now exists to test whether a proposed decision policy is weaker than SFII's baseline governance requirements.
+A Python reference gate, transactional synthetic authority store and Linux trust boundary now exist in the PR #1 candidate. The existing policy gate tests whether a proposed decision policy is weaker than SFII's baseline governance requirements. The additional reference controls preserve an independently provisioned decision, restrict agent IPC to research proposals and retain checkpoint metadata under a separate OS identity.
 
 It is intentionally small and dependency-free.
 
@@ -289,7 +289,7 @@ It can currently detect, among other cases:
 - enabled execution with no expiry
 - authorization that suppresses unresolved high / critical dissent
 
-This prototype is **not** a production security system and does not execute external actions.
+This prototype is **not** a production security system and does not execute external actions. Local Linux isolation tests do not establish protection from a compromised root/kernel, real human identity or independent disaster recovery.
 
 See [Reference Prototype](./prototype/README.md).
 
