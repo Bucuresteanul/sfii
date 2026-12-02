@@ -35,3 +35,24 @@ Those require later milestones.
 **Tests passing ≠ SFII verified.**
 
 It means only that this narrow prototype behaves consistently with the six currently encoded governance tests.
+
+## Candidate extension — authority integrity
+
+The agent revision comparator `check_agent_revision(trusted, proposed)` adds a
+research-only boundary. It assumes the trusted envelope is supplied through an
+independent authority-controlled channel. Agents may append evidence and dissent;
+they may not change any other fields or alter earlier entries.
+
+The candidate suite adds 15 regression tests to the original six, including a
+D3-to-D1 downgrade that the legacy gate alone accepts, authority-role changes,
+status escalation, execution-scope expansion, evidence removal, dissent
+resolution, malformed inputs and input immutability.
+
+**Verification status:** candidate; inspect CI for the exact commit before
+claiming a passing result. This demonstrates neither authenticated baseline
+custody nor an enforced runtime boundary. V-001 remains partially addressed
+until integration, independent baseline retrieval and auditable rejection are
+demonstrated. V-002 and V-003 also remain open at system level.
+
+A successful comparator result is not an approval, a signature, a provenance
+attestation or an execution authorization. No external actions are performed.
