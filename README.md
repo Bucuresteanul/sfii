@@ -277,7 +277,7 @@ See [Current State](./docs/STATE.md).
 
 ## Reference Prototype
 
-A Python reference gate, transactional synthetic authority store and Linux trust boundary now exist in the PR #1 candidate. The existing policy gate tests whether a proposed decision policy is weaker than SFII's baseline governance requirements. The additional reference controls preserve an independently provisioned decision, restrict agent IPC to research proposals and retain checkpoint metadata under a separate OS identity.
+A Python reference gate, transactional synthetic authority store and Linux trust boundary now exist in the PR #1 candidate. The existing policy gate tests whether a proposed decision policy is weaker than SFII's baseline governance requirements. The additional reference controls preserve an independently provisioned decision, restrict agent IPC to research proposals and retain checkpoint metadata under a separate OS identity. Synthetic durable request reconciliation, exact-anchor backup recovery and deterministic minority-dissent preservation extend the candidate without granting any execution authority.
 
 It is intentionally small and dependency-free.
 
