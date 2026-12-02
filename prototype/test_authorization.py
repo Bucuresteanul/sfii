@@ -3,12 +3,13 @@ import json
 import multiprocessing
 import os
 import socket
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
 
 from authority_store import AuthorityStore, IntegrityError, canonical, digest, mac
-from authorization import Authorization
+from authorization import Authorization, payload
 from recovery import Recovery, tip
 from trust_boundary import provision_witness, witness_loop
 
@@ -291,6 +292,62 @@ class AuthorizationTests(unittest.TestCase):
         signed = self.signed("start")
         self.now = 1031
         self.assertEqual(self.rec.authorize(self.auth, rid, *signed)["reason"], "STALE_COMMAND_TIME")
+
+    def test_receipt_domains_prevent_research_replay_of_authority(self):
+        rid, signed = self.rid(), self.signed("start")
+        self.rec.authorize(self.auth, rid, *signed)
+        before = tip(self.store)
+        with self.assertRaises(IntegrityError):
+            self.rec.submit(rid, payload(*signed))
+        self.assertEqual(tip(self.store), before)
+
+    def test_receipt_is_historical_not_current_readiness(self):
+        self.call("start")
+        self.now = 1060
+        rid, signed = self.rid(), self.signed("confirm", "secondary")
+        original = self.rec.authorize(self.auth, rid, *signed)
+        self.call("revoke")
+        self.assertEqual(self.rec.authorize(self.auth, rid, *signed), original)
+        self.assertEqual(self.cycle()["state"], "revoked")
+        self.assertEqual(self.call("assess")["reason"], "NO_ACTIVE_CYCLE")
+
+    def test_unobserved_commit_rollback_retains_indeterminate_marker(self):
+        dest = self.db.parent / "backup"
+        self.rec.backup(dest)
+        rid, signed = self.rid(), self.signed("start")
+        self.crash("committed", rid, signed)
+        shutil.copyfile(dest / "authority.sqlite", self.db)
+        self.assertEqual(self.reopen().reconcile()["status"], "INDETERMINATE_PREPARED")
+        with self.assertRaises(IntegrityError):
+            self.reopen().authorize(self.auth, rid, *signed)
+
+    def test_legacy_authority_transition_recovery_after_commit(self):
+        # The existing review->research transition also uses the recovery journal.
+        s = self.store.snapshot()
+        cmd = {"decision_id": s["envelope"]["decision_id"], "version": s["version"],
+               "state_hash": digest(s["envelope"]), "policy": "synthetic-auth", "to": "research"}
+        raw, sig, rid = canonical(cmd), mac(b"a"*32, "sfii-transition-v1", cmd), self.rid()
+        def worker():
+            rec = self.reopen()
+            original = self.store.transition
+            def interrupted(*args, **kwargs):
+                original(*args, **kwargs)
+                os._exit(73)
+            self.store.transition = interrupted
+            rec.transition(rid, raw, sig)
+        proc = self.ctx.Process(target=worker)
+        proc.start()
+        proc.join(5)
+        if proc.is_alive():
+            proc.kill()
+            proc.join()
+            self.fail("crash worker hung")
+        self.assertEqual(proc.exitcode, 73)
+        result = self.reopen().reconcile()
+        self.assertEqual(result["status"], "COMMITTED")
+        self.assertEqual(self.reopen().transition(rid, raw, sig)["journal_head"],
+                         result["receipt"]["journal_head"])
+        self.assertEqual(self.store.snapshot()["envelope"]["status"], "research")
 
 
 if __name__ == "__main__":
