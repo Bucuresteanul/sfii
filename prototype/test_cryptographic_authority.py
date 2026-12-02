@@ -326,6 +326,87 @@ class CryptoTests(unittest.TestCase):
                          "REPLACEMENT_POSSESSION_REQUIRED")
         self.assertEqual(self.store.snapshot()["envelope"]["credential_registry"]["epoch"], 1)
 
+    def test_quarantine_invalidates_existing_ready_cycle(self):
+        self.ready()
+        original = self.rid()
+        signed = self.signed(original, "assess")
+        self.crash(original, signed)
+        self.assertEqual(self.rec.reconcile()["status"], "INDETERMINATE_PREPARED")
+        rid, raw, signatures = self.resolution()
+        self.assertEqual(self.rec.resolve_indeterminate(self.auth, rid, raw, signatures)["status"],
+                         "QUARANTINED")
+        cycle = self.store.snapshot()["envelope"]["authorization_lifecycle"]
+        self.assertEqual(cycle["state"], "invalidated")
+        self.assertEqual(cycle["invalidated_by"], "INCIDENT_QUARANTINE")
+        self.assertEqual(self.call("assess")["reason"], "NO_ACTIVE_CYCLE")
+
+    def test_uncertain_credential_change_quarantines_all_credentials(self):
+        self.start()
+        original = self.rid()
+        cmd = self.bound(original, op="revoke", role="secondary", keys={})
+        signatures = self.dual("credential-change", cmd)
+        def worker():
+            method = self.auth.change_credentials
+            def interrupted(*args, **kwargs):
+                cb = kwargs["before_commit"]
+                def after_prepare(result):
+                    cb(result)
+                    os._exit(73)
+                kwargs["before_commit"] = after_prepare
+                return method(*args, **kwargs)
+            self.auth.change_credentials = interrupted
+            self.reopen().govern(self.auth, original, canonical(cmd), signatures)
+        proc = self.ctx.Process(target=worker)
+        proc.start()
+        proc.join(8)
+        if proc.is_alive():
+            proc.kill()
+            proc.join()
+            self.fail("worker hung")
+        self.assertEqual(proc.exitcode, 73)
+        self.assertEqual(self.reopen().reconcile()["status"], "INDETERMINATE_PREPARED")
+        rid, raw, sig = self.resolution()
+        self.assertEqual(self.rec.resolve_indeterminate(self.auth, rid, raw, sig)["status"],
+                         "QUARANTINED")
+        e = self.store.snapshot()["envelope"]
+        self.assertTrue(all(v["revoked"] for v in e["credential_registry"]["roles"].values()))
+        self.auth = self.adapter()
+        self.assertEqual(self.call("assess")["reason"], "CREDENTIAL_REGISTRY_MISMATCH")
+
+    def test_resolution_precommit_crash_requires_explicit_same_command(self):
+        self.incident()
+        rid, raw, signatures = self.resolution()
+        def worker():
+            method = self.store._apply
+            def interrupted(evaluate, body, request_id, before_commit, request_kind):
+                def after_prepare(result):
+                    before_commit(result)
+                    os._exit(73)
+                return method(evaluate, body, request_id, after_prepare, request_kind)
+            self.store._apply = interrupted
+            self.reopen().resolve_indeterminate(self.auth, rid, raw, signatures)
+        proc = self.ctx.Process(target=worker)
+        proc.start()
+        proc.join(8)
+        if proc.is_alive():
+            proc.kill()
+            proc.join()
+            self.fail("worker hung")
+        self.assertEqual(proc.exitcode, 73)
+        self.assertEqual(self.reopen().reconcile()["status"], "INDETERMINATE_RESOLUTION")
+        with self.assertRaises(IntegrityError):
+            self.reopen().resolve_indeterminate(self.auth, self.rid(), raw, signatures)
+        self.assertEqual(self.reopen().resolve_indeterminate(self.auth, rid, raw, signatures)["status"],
+                         "QUARANTINED")
+
+    def test_mismatched_genesis_roles_refused(self):
+        envelope = copy.deepcopy(self.store.snapshot()["envelope"])
+        envelope["credential_registry"]["roles"]["secondary"]["role"] = "unrelated-role"
+        other = AuthorityStore(self.base / "other", authority_key=b"a"*32,
+                               journal_key=b"j"*32, policy_version="public-test")
+        with self.assertRaises(ValueError):
+            other.initialize(envelope)
+
 
 if __name__ == "__main__":
     unittest.main()
