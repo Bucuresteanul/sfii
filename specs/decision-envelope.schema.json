@@ -334,7 +334,8 @@
           "enum": [
             "RESEARCH_CHANGE",
             "CREDENTIAL_CHANGE",
-            "INCIDENT_QUARANTINE"
+            "INCIDENT_QUARANTINE",
+            "CONSTITUTIONAL_FREEZE"
           ]
         }
       },
@@ -542,6 +543,137 @@
           }
         }
       }
+    },
+    "constitutional_root": {
+      "type": "object",
+      "description": "Immutable synthetic recovery root at trusted genesis. Threshold and time parameters are research fixtures, not a family constitution.",
+      "additionalProperties": false,
+      "required": [
+        "members",
+        "threshold",
+        "delay",
+        "ttl"
+      ],
+      "properties": {
+        "members": {
+          "type": "object",
+          "minProperties": 4,
+          "maxProperties": 4,
+          "propertyNames": {
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "threshold": {
+          "const": 3
+        },
+        "delay": {
+          "const": 120
+        },
+        "ttl": {
+          "const": 900
+        }
+      }
+    },
+    "constitutional_time": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "root_recovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "state",
+        "keys",
+        "keys_hash",
+        "registry_hash",
+        "not_before",
+        "expires_at",
+        "last_time"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "completed",
+            "cancelled"
+          ]
+        },
+        "keys": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "primary",
+            "secondary"
+          ],
+          "properties": {
+            "primary": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "key",
+                "device_key"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "device_key": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            },
+            "secondary": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "key",
+                "device_key"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "device_key": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            }
+          }
+        },
+        "keys_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "registry_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "not_before": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "expires_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "last_time": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
     }
   },
   "allOf": [
@@ -611,6 +743,55 @@
       "then": {
         "required": [
           "credential_registry"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "constitutional_root"
+        ]
+      },
+      "then": {
+        "required": [
+          "credential_registry",
+          "synthetic"
+        ],
+        "properties": {
+          "synthetic": {
+            "const": true
+          },
+          "decision_class": {
+            "const": "D3"
+          },
+          "execution_policy": {
+            "properties": {
+              "enabled": {
+                "const": false
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": [
+              "constitutional_time"
+            ]
+          },
+          {
+            "required": [
+              "root_recovery"
+            ]
+          }
+        ]
+      },
+      "then": {
+        "required": [
+          "constitutional_root"
         ]
       }
     }
