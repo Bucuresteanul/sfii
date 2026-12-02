@@ -36,17 +36,20 @@ def root_signatures(root, domain, cmd, signatures, threshold=THRESHOLD):
                for member, sig in signatures.items())
 
 
-def freeze(envelope, reason):
+def freeze(envelope, now):
     out = copy.deepcopy(envelope)
     for role in out["credential_registry"]["roles"].values():
         role["revoked"] = True
     out["credential_registry"]["epoch"] += 1
+    out["constitutional_time"] = max(out.get("constitutional_time", 0), now)
     cycle = out.get("authorization_lifecycle")
     if cycle:
         cycle["state"] = "invalidated"
         cycle["invalidated_by"] = "CONSTITUTIONAL_FREEZE"
+        cycle["last_time"] = max(cycle["last_time"], now)
     if out.get("root_recovery"):
         out["root_recovery"]["state"] = "cancelled"
+        out["root_recovery"]["last_time"] = max(out["root_recovery"]["last_time"], now)
     return out
 
 
@@ -64,8 +67,22 @@ class ConstitutionalAuthority(PublicAuthorization):
                 and envelope.get("synthetic") is True
                 and envelope["decision_class"] == "D3"
                 and envelope["execution_policy"]["enabled"] is False
+                and int(self.clock()) >= envelope.get("constitutional_time", 0)
                 and (not envelope.get("root_recovery")
                      or int(self.clock()) >= envelope["root_recovery"]["last_time"]))
+
+    def emergency_signature(self, cmd, signatures):
+        if root_signatures(self.root, "emergency-freeze", cmd, signatures, 1):
+            return True
+        if not isinstance(signatures, dict) or set(signatures) != {"role", "identity", "device"}:
+            return False
+        role = signatures["role"]
+        if not isinstance(role, str) or role not in self.registry["roles"]:
+            return False
+        rec = self.registry["roles"][role]
+        return (not rec["revoked"]
+                and verify(bytes.fromhex(rec["key"]), "emergency-freeze:identity", cmd, signatures["identity"])
+                and verify(bytes.fromhex(rec["device_key"]), "emergency-freeze:device", cmd, signatures["device"]))
 
     def replacement(self, keys, proofs, cmd):
         if not isinstance(keys, dict) or set(keys) != {"primary", "secondary"}:
@@ -103,9 +120,9 @@ class ConstitutionalAuthority(PublicAuthorization):
                 now = int(self.clock())
                 data, op = cmd["body"], cmd["op"]
                 if op == "emergency_freeze":
-                    if data != {} or not root_signatures(self.root, "emergency-freeze", cmd, signatures, 1):
+                    if data != {} or not self.emergency_signature(cmd, signatures):
                         return None, "EMERGENCY_DENIED"
-                    return self._bounded(freeze(envelope, op), "EMERGENCY_FROZEN")
+                    return self._bounded(freeze(envelope, now), "EMERGENCY_FROZEN")
                 if not all(r["revoked"] for r in self.registry["roles"].values()):
                     return None, "FREEZE_REQUIRED"
                 if op not in {"propose_recovery", "confirm_recovery"} or not isinstance(signatures, dict) or set(signatures) != {"root", "replacement"}:
@@ -118,11 +135,12 @@ class ConstitutionalAuthority(PublicAuthorization):
                 out = copy.deepcopy(envelope)
                 existing = out.get("root_recovery")
                 if op == "propose_recovery":
-                    if existing and (existing["state"] == "pending" or existing["id"] == data["id"]):
+                    if existing and ((existing["state"] == "pending" and now < existing["expires_at"]) or existing["id"] == data["id"]):
                         return None, "ROOT_PROPOSAL_EXISTS"
                     out["root_recovery"] = {"id": data["id"], "state": "pending", "keys_hash": digest(data["keys"]),
                                             "registry_hash": digest(self.registry), "not_before": now+ROOT_DELAY,
                                             "expires_at": now+ROOT_TTL, "last_time": now}
+                    out["constitutional_time"] = now
                     return self._bounded(out, "ROOT_RECOVERY_PENDING")
                 if (not existing or existing["state"] != "pending" or existing["id"] != data["id"]
                         or existing["keys_hash"] != digest(data["keys"])
@@ -133,6 +151,7 @@ class ConstitutionalAuthority(PublicAuthorization):
                 out["credential_registry"] = replacement
                 out["root_recovery"]["state"] = "completed"
                 out["root_recovery"]["last_time"] = now
+                out["constitutional_time"] = now
                 return self._bounded(out, "ROOT_RECOVERED_NO_EXECUTION")
             except (ValueError, KeyError, TypeError, RecursionError, OverflowError):
                 return None, "CONSTITUTIONAL_OPERATION_DENIED"
