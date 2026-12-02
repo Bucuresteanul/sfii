@@ -98,6 +98,13 @@ class AuthorityStore:
                 or frozen.get("execution_policy", {}).get("enabled") is not False
                 or check_agent_revision(frozen, frozen)):
             raise ValueError("invalid synthetic research baseline")
+        if "credential_registry" in frozen:
+            from cryptographic_authority import validate_registry
+            validate_registry(frozen["credential_registry"])
+            if frozen["credential_registry"]["epoch"] != 1 or frozen["credential_registry"]["retired"] or any(r["revoked"] for r in frozen["credential_registry"]["roles"].values()):
+                raise ValueError("invalid initial credential registry")
+        if "abandoned_requests" in frozen:
+            raise ValueError("incident history cannot be provisioned")
         def op(db):
             db.execute("CREATE TABLE state (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, envelope TEXT NOT NULL)")
             db.execute("CREATE TABLE journal (seq INTEGER PRIMARY KEY, event TEXT NOT NULL, tag TEXT NOT NULL)")
@@ -196,6 +203,8 @@ class AuthorityStore:
         def op(db):
             version, envelope, seq, head = self._load(db)
             if request_id is not None:
+                if any(i["id"] == request_id for i in envelope.get("abandoned_requests", [])):
+                    raise IntegrityError("request permanently quarantined")
                 prior = self._receipt(db, request_id)
                 if prior is not None:
                     if prior["request_hash"] != request_hash or prior["request_kind"] != request_kind:
