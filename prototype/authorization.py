@@ -105,7 +105,7 @@ class Authorization:
                         or authority.get("required_secondary_roles") != [self.identities["secondary"]["role"]]):
                     return None, "ROLE_POLICY_MISMATCH"
                 now = int(self.clock())
-                if now < 0:
+                if now < 0 or now < envelope.get("constitutional_time", 0):
                     return None, "CLOCK_INVALID"
                 if (type(cmd["issued_at"]) is not int or not now - 30 <= cmd["issued_at"] <= now):
                     return None, "STALE_COMMAND_TIME"
