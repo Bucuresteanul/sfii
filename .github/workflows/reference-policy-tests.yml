@@ -30,7 +30,7 @@ jobs:
 
       - name: Run reference policy tests
         working-directory: prototype
-        run: python -m unittest -v test_policy_gate test_authority_store test_recovery
+        run: python -m unittest -v test_policy_gate test_authority_store test_recovery test_authorization
 
       # Hosted ephemeral Linux runner; no production keys or secrets.
       - name: Mandatory Linux process boundary tests
