@@ -83,7 +83,8 @@ class AuthorizationTests(unittest.TestCase):
                     if op == "start" else {"cycle_id": CYCLE, "action": copy.deepcopy(ACTION)})
         cmd = {"op": op, "actor": actor, "decision_id": s["envelope"]["decision_id"],
                "version": s["version"], "state_hash": digest(s["envelope"]),
-               "policy": "synthetic-auth", "body": data}
+               "policy": "synthetic-auth", "body": data,
+               "request_id": f"{self.counter:032x}", "issued_at": self.now}
         rec = self.identities[actor]
         return (canonical(cmd), mac(rec["key"], "sfii-auth-v1", cmd),
                 mac(rec["device_key"], "sfii-device-v1", cmd))
@@ -160,9 +161,10 @@ class AuthorizationTests(unittest.TestCase):
     def test_stale_signed_command_rejected(self):
         self.call("start")
         self.now = 1060
+        rid = self.rid()
         signed = self.signed("confirm", "secondary")
-        self.assertTrue(self.rec.authorize(self.auth, self.rid(), *signed)["accepted"])
-        self.assertEqual(self.rec.authorize(self.auth, self.rid(), *signed)["reason"], "STALE_OR_WRONG_BINDING")
+        self.assertTrue(self.rec.authorize(self.auth, rid, *signed)["accepted"])
+        self.assertEqual(self.rec.authorize(self.auth, self.rid(), *signed)["reason"], "REQUEST_ID_MISMATCH")
 
     def test_revocation_terminal(self):
         self.ready()
@@ -274,6 +276,21 @@ class AuthorizationTests(unittest.TestCase):
         self.assertEqual(self.reopen().authorize(self.auth, rid, *signed)["journal_head"],
                          result["receipt"]["journal_head"])
         self.assertEqual(self.cycle()["state"], "cooling_off")
+
+    def test_presigned_confirmation_cannot_mature_during_cooling(self):
+        self.call("start")
+        self.now = 1059
+        rid = self.rid()
+        signed = self.signed("confirm", "secondary")
+        self.now = 1060
+        self.assertEqual(self.rec.authorize(self.auth, rid, *signed)["reason"], "COOLING_OFF")
+        self.assertEqual(self.cycle()["state"], "cooling_off")
+
+    def test_old_signed_command_rejected_even_without_state_change(self):
+        rid = self.rid()
+        signed = self.signed("start")
+        self.now = 1031
+        self.assertEqual(self.rec.authorize(self.auth, rid, *signed)["reason"], "STALE_COMMAND_TIME")
 
 
 if __name__ == "__main__":
