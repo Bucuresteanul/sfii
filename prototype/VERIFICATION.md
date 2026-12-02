@@ -92,7 +92,7 @@ and recovery are not implemented.
 - Partial V-010: journal tampering/truncation detection and atomic rollback;
   independent backup and disaster recovery remain open.
 
-`test_authority_store.py` defines 23 scenarios in addition to the existing
+`test_authority_store.py` defines 26 scenarios in addition to the existing
 21 comparator/gate cases. The workflow discovers both suites. Check the CI
 record for the exact revision before claiming PASS.
 
