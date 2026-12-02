@@ -77,7 +77,7 @@ class Authorization:
                 if not self._registry_allowed(envelope):
                     return None, "CREDENTIAL_REGISTRY_MISMATCH"
                 cmd = strict_load(raw)
-                if set(cmd) != {"op", "actor", "decision_id", "version", "state_hash", "policy", "body", "request_id", "issued_at"}:
+                if set(cmd) != self._command_fields():
                     return None, "MALFORMED_AUTHORIZATION"
                 actor = cmd["actor"]
                 if not isinstance(actor, str) or actor not in self.identities:
@@ -87,6 +87,8 @@ class Authorization:
                     return None, "BAD_IDENTITY"
                 if not self._verify(identity["device_key"], "sfii-device-v1", cmd, device_signature):
                     return None, "BAD_DEVICE"
+                if not self._command_config(cmd):
+                    return None, "CREDENTIAL_REGISTRY_MISMATCH"
                 if cmd["request_id"] != request_id:
                     return None, "REQUEST_ID_MISMATCH"
                 if (type(cmd["version"]) is not int or cmd["version"] != version
@@ -174,6 +176,12 @@ class Authorization:
             except (ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
                 return None, "MALFORMED_AUTHORIZATION"
         return self.store._apply(evaluate, body, request_id, before_commit, "synthetic-authorization")
+
+    def _command_fields(self):
+        return {"op", "actor", "decision_id", "version", "state_hash", "policy", "body", "request_id", "issued_at"}
+
+    def _command_config(self, cmd):
+        return True
 
     def _registry_allowed(self, envelope):
         return "credential_registry" not in envelope
