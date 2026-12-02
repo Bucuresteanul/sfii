@@ -75,7 +75,7 @@ class Authorization:
         def evaluate(version, envelope):
             try:
                 cmd = strict_load(raw)
-                if set(cmd) != {"op", "actor", "decision_id", "version", "state_hash", "policy", "body"}:
+                if set(cmd) != {"op", "actor", "decision_id", "version", "state_hash", "policy", "body", "request_id", "issued_at"}:
                     return None, "MALFORMED_AUTHORIZATION"
                 actor = cmd["actor"]
                 if not isinstance(actor, str) or actor not in self.identities:
@@ -85,6 +85,8 @@ class Authorization:
                     return None, "BAD_IDENTITY"
                 if not self._verify(identity["device_key"], "sfii-device-v1", cmd, device_signature):
                     return None, "BAD_DEVICE"
+                if cmd["request_id"] != request_id:
+                    return None, "REQUEST_ID_MISMATCH"
                 if (type(cmd["version"]) is not int or cmd["version"] != version
                         or cmd["decision_id"] != envelope["decision_id"]
                         or cmd["state_hash"] != digest(envelope)
@@ -101,6 +103,8 @@ class Authorization:
                 now = int(self.clock())
                 if now < 0:
                     return None, "CLOCK_INVALID"
+                if (type(cmd["issued_at"]) is not int or not now - 30 <= cmd["issued_at"] <= now):
+                    return None, "STALE_COMMAND_TIME"
                 op, data = cmd["op"], cmd["body"]
                 if not isinstance(data, dict):
                     return None, "MALFORMED_AUTHORIZATION"
@@ -155,7 +159,7 @@ class Authorization:
                 if op == "confirm":
                     if actor != "secondary" or cycle["state"] != "cooling_off":
                         return None, "SECOND_HUMAN_REQUIRED"
-                    if now < cycle["cooling_until"]:
+                    if now < cycle["cooling_until"] or cmd["issued_at"] < cycle["cooling_until"]:
                         return None, "COOLING_OFF"
                     out["secondary"] = identity["id"]
                     out["secondary_command_hash"] = digest(cmd)
