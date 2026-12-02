@@ -11,8 +11,9 @@ import re
 import sqlite3
 import tempfile
 from pathlib import Path
+from contextlib import closing
 
-from authority_store import AuthorityStore, IntegrityError, canonical, mac, strict_load
+from authority_store import AuthorityStore, IntegrityError, LIMIT, mac, strict_load
 from trust_boundary import receive, retain, send, sync_checkpoint, valid_tag
 
 ID = re.compile(r"[0-9a-f]{32}")
@@ -73,6 +74,8 @@ class Recovery:
         return current
 
     def submit(self, request_id, raw):
+        if not isinstance(raw, str) or len(raw.encode("utf-8")) > LIMIT:
+            raise ValueError("invalid request payload")
         if not isinstance(request_id, str) or not ID.fullmatch(request_id):
             raise ValueError("invalid request id")
         pre = self._clean()
@@ -105,7 +108,10 @@ class Recovery:
         if receipt is None:
             if current != pre or anchor != pre:
                 raise IntegrityError("missing receipt with divergent history")
-            result = {"status": "NOT_COMMITTED"}
+            # Absence is established only within retained authenticated history.
+            # A commit removed before any independent acknowledgement cannot be
+            # distinguished from a precommit crash. Never replay automatically.
+            result = {"status": "NOT_COMMITTED", "basis": "retained_history_only"}
         else:
             if (receipt["request_hash"] != record["request_hash"]
                     or receipt["journal_seq"] != pre["seq"] + 1
@@ -126,7 +132,7 @@ class Recovery:
         directory = Path(directory)
         directory.mkdir(mode=0o700, exist_ok=False)
         dest = directory / "authority.sqlite"
-        with sqlite3.connect(self.store._path) as source, sqlite3.connect(dest) as target:
+        with closing(sqlite3.connect(self.store._path)) as source, closing(sqlite3.connect(dest)) as target:
             source.backup(target)
         dest.chmod(0o600)
         with dest.open("rb") as handle:
@@ -160,8 +166,10 @@ class Recovery:
         directory = Path(directory)
         manifest = strict_load((directory / "manifest.json").read_text(encoding="utf-8"))
         data = (directory / "authority.sqlite").read_bytes()
+        if set(manifest) != {"record", "tag"} or not isinstance(manifest["record"], dict):
+            raise IntegrityError("malformed backup manifest")
         m = manifest["record"]
-        if (set(manifest) != {"record", "tag"} or not valid_tag(manifest["tag"])
+        if (set(m) != {"anchor", "file_hash"} or not valid_tag(manifest["tag"])
                 or not hmac.compare_digest(manifest["tag"], mac(self.key, "sfii-backup-v1", m))
                 or m.get("anchor") != anchor
                 or m.get("file_hash") != hashlib.sha256(data).hexdigest()):
