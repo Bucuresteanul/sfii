@@ -70,7 +70,7 @@ def provision_witness(path):
     retain(path, {"seq": 0, "head": GENESIS})
 
 
-def _prepared(path):
+def _raw_prepared(path):
     marker = Path(str(path) + ".prepared")
     if not marker.exists():
         return None
@@ -78,6 +78,27 @@ def _prepared(path):
     if not _valid_prepare(record):
         raise IntegrityError("invalid prepared marker")
     return record
+
+
+def _resolution(path, original):
+    marker = Path(str(path) + ".incident-" + original["id"])
+    if not marker.exists():
+        return None
+    record = strict_load(marker.read_text(encoding="utf-8"))
+    if (set(record) != {"original", "replacement"} or record["original"] != original
+            or not _valid_prepare(record["replacement"])
+            or record["replacement"]["pre"] != original["pre"]
+            or record["replacement"]["id"] == original["id"]):
+        raise IntegrityError("invalid incident resolution marker")
+    return record
+
+
+def _prepared(path):
+    original = _raw_prepared(path)
+    if original is None:
+        return None
+    resolution = _resolution(path, original)
+    return resolution["replacement"] if resolution else original
 
 
 def _valid_prepare(record):
@@ -105,6 +126,24 @@ def witness_step(path, request):
         return anchor
     if request == {"op": "prepared"}:
         return {"record": prepared}
+    if request == {"op": "original_prepare"}:
+        return {"record": _raw_prepared(path)}
+    if set(request) == {"op", "record"} and request["op"] == "resolve_prepare":
+        # Private trusted supervisor channel. The supervisor validates dual
+        # signatures; the witness retains both branches without claiming abort.
+        record = request["record"]
+        original = _raw_prepared(path)
+        if (not isinstance(record, dict) or set(record) != {"original", "replacement"}
+                or original is None or record["original"] != original
+                or original["pre"] != anchor or not _valid_prepare(record["replacement"])
+                or record["replacement"]["pre"] != anchor
+                or record["replacement"]["id"] == original["id"]):
+            return {"ok": False}
+        previous = _resolution(path, original)
+        if previous is not None:
+            return {"ok": previous == record}
+        retain(Path(str(path) + ".incident-" + original["id"]), record)
+        return {"ok": True}
     if set(request) == {"op", "record"} and request["op"] == "prepare":
         record = request["record"]
         if not _valid_prepare(record) or record["pre"] != anchor:
