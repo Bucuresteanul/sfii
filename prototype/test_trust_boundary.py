@@ -12,6 +12,7 @@ from unittest.mock import patch
 from pathlib import Path
 
 from authority_store import AuthorityStore, IntegrityError, canonical
+from recovery import Recovery
 from trust_boundary import BoundarySession, launch_isolated, provision_witness, sync_checkpoint
 
 ROOT = Path(__file__).resolve().parent
@@ -249,6 +250,36 @@ class LinuxBoundaryTests(unittest.TestCase):
                                       str(self.keys), str(self.db)], child)
         _, err = p.communicate(timeout=5)
         self.assertEqual(p.returncode, 0, err.decode())
+
+    def test_isolated_agent_recovery_ipc_and_separate_backup_custody(self):
+        # Backup holder has a third non-root UID; it never receives keys.
+        backup_uid = 65532
+        rec = Recovery(self.store, self.witness, self.private / "intent.json", os.urandom(32))
+        rec.provision()
+        self.session = BoundarySession(self.store, self.witness, recovery=rec)
+        raw = self.request(lambda e: e["evidence"].append(
+            {"ref": "synthetic-recovery", "classification": "UNKNOWN"}))
+        packet = canonical({"request_id": "2"*32, "request": json.loads(raw)})
+        receipt = self.exchange(packet)
+        self.assertTrue(receipt["accepted"])
+        dest = Path(self.tmp.name) / "backup"
+        rec.backup(dest)
+        for file in dest.iterdir():
+            os.chown(file, backup_uid, backup_uid)
+        os.chown(dest, backup_uid, backup_uid)
+        for uid, expected in ((AGENT_UID, False), (WITNESS_UID, False), (backup_uid, True)):
+            parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            self.addCleanup(parent.close)
+            code = ("import os,sys; assert os.access(sys.argv[1],os.R_OK)==(sys.argv[3]=='True'); "
+                    "assert not os.access(sys.argv[2],os.R_OK)")
+            p = self.launch(uid, ["-c", code, str(dest / "authority.sqlite"), str(self.keys),
+                                  str(expected)], child)
+            _, err = p.communicate(timeout=5)
+            self.assertEqual(p.returncode, 0, err.decode())
+        self.db.unlink()
+        rec.restore(dest)
+        self.assertEqual(self.exchange(packet), receipt)
+        self.assertEqual(self.store.snapshot()["version"], 1)
 
 
 if __name__ == "__main__":
