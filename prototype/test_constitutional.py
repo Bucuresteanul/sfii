@@ -246,5 +246,77 @@ class ConstitutionalTests(CryptoFixture, unittest.TestCase):
         self.assertFalse(self.govern("review")["accepted"])
 
 
+    def test_old_operational_key_cannot_sign_after_root_recovery(self):
+        self.ready()
+        self.emergency()
+        paths, data = self.new_keys()
+        self.root_recover("propose_recovery", data, paths)
+        self.now += ROOT_DELAY
+        self.root_recover("confirm_recovery", data, paths)
+        rid = self.rid()
+        signed = self.signed(rid, "start", data={
+            "cycle_id": "c"*32, "action": ACTION, "expires_at": self.now+300})
+        self.assertEqual(self.rec.authorize(self.auth, rid, *signed)["reason"], "BAD_IDENTITY")
+        self.keys = paths
+        self.assertTrue(self.call("start", data={
+            "cycle_id": "c"*32, "action": ACTION, "expires_at": self.now+300})["accepted"])
+
+    def test_root_recovery_commit_rollback_detected_by_retained_witness(self):
+        self.emergency()
+        paths, data = self.new_keys()
+        self.root_recover("propose_recovery", data, paths)
+        backup = self.base / "pending"
+        self.rec.backup(backup)
+        self.now += ROOT_DELAY
+        self.assertTrue(self.root_recover("confirm_recovery", data, paths)["accepted"])
+        shutil.copyfile(backup / "authority.sqlite", self.store._path)
+        with self.assertRaises(IntegrityError):
+            self.reopen().reconcile()
+
+    def test_uncertain_root_confirmation_quarantine_retires_prospective_keys(self):
+        self.emergency()
+        paths, data = self.new_keys()
+        self.root_recover("propose_recovery", data, paths)
+        self.now += ROOT_DELAY
+        original, raw, signatures = self.recovery_command("confirm_recovery", data, paths)
+        def worker():
+            method = self.auth.constitutional
+            def interrupted(*args, **kwargs):
+                cb = kwargs["before_commit"]
+                def after_prepare(result):
+                    cb(result)
+                    os._exit(73)
+                kwargs["before_commit"] = after_prepare
+                return method(*args, **kwargs)
+            self.auth.constitutional = interrupted
+            self.reopen().constitutional(self.auth, original, raw, signatures)
+        proc = self.ctx.Process(target=worker)
+        proc.start()
+        proc.join(8)
+        if proc.is_alive():
+            proc.kill()
+            proc.join()
+            self.fail("worker hung")
+        self.assertEqual(proc.exitcode, 73)
+        self.assertEqual(self.reopen().reconcile()["status"], "INDETERMINATE_PREPARED")
+        rid = self.rid()
+        cmd = self.bound(rid, op="QUARANTINE_UNCERTAIN", root_hash=digest(self.root),
+                         original=read_prepared(self.witness, original=True))
+        result = self.rec.resolve_indeterminate(self.auth, rid, canonical(cmd),
+                                                self.quorum("root-incident-resolution", cmd))
+        self.assertEqual(result["status"], "QUARANTINED")
+        state = self.state()
+        self.assertEqual(state["root_recovery"]["state"], "cancelled")
+        self.assertTrue(all(v["revoked"] for v in state["credential_registry"]["roles"].values()))
+        self.assertEqual(state["abandoned_requests"][-1]["id"], original)
+        for pair in data["keys"].values():
+            self.assertTrue(all(k in state["credential_registry"]["retired"] for k in pair.values()))
+        self.auth = self.adapter()
+        with self.assertRaises(IntegrityError):
+            self.rec.constitutional(self.auth, original, raw, signatures)
+        data["id"] = "e"*32
+        self.assertFalse(self.root_recover("propose_recovery", data, paths)["accepted"])
+
+
 if __name__ == "__main__":
     unittest.main()
