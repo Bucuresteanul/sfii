@@ -172,9 +172,12 @@ class BoundarySession:
     A new session requires explicit trusted reconciliation. The latch is
     in-memory only, not a durable recovery protocol.
     """
-    def __init__(self, store, witness):
+    def __init__(self, store, witness, *, recovery=None):
         self._store = store
         self._witness = witness
+        if recovery is not None and (recovery.store is not store or recovery.witness is not witness):
+            raise ValueError("recovery must share trusted store and witness")
+        self._recovery = recovery
         self.failed = False
         self._lock = threading.Lock()
 
@@ -183,7 +186,15 @@ class BoundarySession:
             if self.failed:
                 raise IntegrityError("session latched closed")
             try:
-                return _serve_one(self._store, agent, self._witness)
+                if self._recovery is None:
+                    return _serve_one(self._store, agent, self._witness)
+                agent.settimeout(3)
+                packet = receive(agent)
+                if set(packet) != {"request_id", "request"} or not isinstance(packet["request"], dict):
+                    raise ValueError("invalid recovery packet")
+                result = self._recovery.submit(packet["request_id"], canonical(packet["request"]))
+                send(agent, result)
+                return result
             except BaseException:
                 self.failed = True
                 raise
