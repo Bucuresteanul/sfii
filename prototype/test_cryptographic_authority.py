@@ -135,7 +135,13 @@ class CryptoTests(unittest.TestCase):
     def rotate(self):
         paths = [self.base / "new-identity.pem", self.base / "new-device.pem"]
         keys = {"key": generate(paths[0]), "device_key": generate(paths[1])}
-        result = self.govern("rotate", "primary", keys)
+        rid = self.rid()
+        cmd = self.bound(rid, op="rotate", role="primary", keys=keys)
+        signatures = self.dual("credential-change", cmd)
+        signatures["replacement"] = {
+            "identity": sign(paths[0], "credential-rotation:identity", cmd),
+            "device": sign(paths[1], "credential-rotation:device", cmd)}
+        result = self.rec.govern(self.auth, rid, canonical(cmd), signatures)
         self.assertTrue(result["accepted"])
         old = self.keys["primary"]
         self.keys["primary"] = paths
@@ -217,10 +223,16 @@ class CryptoTests(unittest.TestCase):
         e = self.store.snapshot()["envelope"]
         self.assertEqual(e["credential_registry"]["epoch"], 2)
         self.assertEqual(e["authorization_lifecycle"]["state"], "invalidated")
-        self.assertEqual(self.govern("rotate", "primary", {
+        rid = self.rid()
+        cmd = self.bound(rid, op="rotate", role="primary", keys={
             "key": old_registry["roles"]["primary"]["key"],
-            "device_key": old_registry["roles"]["primary"]["device_key"]})["reason"],
-            "CREDENTIAL_CHANGE_DENIED")
+            "device_key": old_registry["roles"]["primary"]["device_key"]})
+        signatures = self.dual("credential-change", cmd)
+        signatures["replacement"] = {
+            "identity": sign(old_paths[0], "credential-rotation:identity", cmd),
+            "device": sign(old_paths[1], "credential-rotation:device", cmd)}
+        self.assertEqual(self.rec.govern(self.auth, rid, canonical(cmd), signatures)["reason"],
+                         "CREDENTIAL_CHANGE_DENIED")
         rid = self.rid()
         cmd = self.bound(rid, op="start", actor="primary", body={
             "cycle_id": "b"*32, "action": ACTION, "expires_at": self.now+300})
@@ -302,6 +314,17 @@ class CryptoTests(unittest.TestCase):
         self.assertEqual(p.exitcode, 73)
         self.assertEqual(self.reopen().reconcile()["status"], "QUARANTINED")
         self.assertEqual(self.reopen().reconcile()["status"], "CLEAN")
+
+    def test_replacement_key_possession_required(self):
+        paths = [self.base / "new1.pem", self.base / "new2.pem"]
+        keys = {"key": generate(paths[0]), "device_key": generate(paths[1])}
+        rid = self.rid()
+        cmd = self.bound(rid, op="rotate", role="primary", keys=keys)
+        signatures = self.dual("credential-change", cmd)
+        signatures["replacement"] = {"identity": "0"*128, "device": "0"*128}
+        self.assertEqual(self.rec.govern(self.auth, rid, canonical(cmd), signatures)["reason"],
+                         "REPLACEMENT_POSSESSION_REQUIRED")
+        self.assertEqual(self.store.snapshot()["envelope"]["credential_registry"]["epoch"], 1)
 
 
 if __name__ == "__main__":
