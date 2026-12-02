@@ -275,6 +275,8 @@ class AuthorityStore:
                         or command["state_hash"] != digest(envelope)
                         or command["policy"] != self._policy):
                     return None, "STALE_OR_WRONG_BINDING"
+                if "credential_registry" in envelope:
+                    return None, "PUBLIC_AUTHORITY_REQUIRED"
                 if "authorization_lifecycle" in envelope:
                     return None, "LIFECYCLE_MANAGED"
                 target = command["to"]
