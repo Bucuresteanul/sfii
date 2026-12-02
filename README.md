@@ -314,3 +314,7 @@ It is that **delegated intelligence is not delegated sovereignty**.
 ## License and Reuse
 
 Reuse terms have not yet been determined.
+
+### Synthetic authorization lifecycle (PR #1 candidate)
+
+The existing reference prototype now includes a D3-only synthetic dual-identity approval cycle, cooling-off, exact action binding, expiry, revocation and research-triggered invalidation, plus durable recovery of authority operations with independently witnessed preparation. It never issues an executable capability. See [Prototype Verification](prototype/VERIFICATION.md) and [PR #1](https://github.com/Bucuresteanul/sfii/pull/1) for evidence and limitations. Independent review remains required before integration.
