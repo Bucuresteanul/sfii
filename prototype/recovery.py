@@ -112,6 +112,15 @@ class Recovery:
             raw, signatures, request_id=request_id, before_commit=callback),
             authority=True, request_kind="credential-change")
 
+    def constitutional(self, authority, request_id, raw, signatures):
+        from constitutional import ConstitutionalAuthority
+        if not isinstance(authority, ConstitutionalAuthority) or authority.store is not self.store:
+            raise ValueError("constitutional authority required")
+        body = canonical({"kind": "constitutional", "raw": raw, "signatures": signatures})
+        return self._run(request_id, body, lambda callback: authority.constitutional(
+            raw, signatures, request_id=request_id, before_commit=callback),
+            authority=True, request_kind="constitutional")
+
     def _run(self, request_id, raw, operation, *, authority=False, request_kind="research"):
         if not isinstance(raw, str) or len(raw.encode("utf-8")) > LIMIT:
             raise ValueError("invalid request payload")
@@ -216,6 +225,7 @@ class Recovery:
     def resolve_indeterminate(self, lifecycle, request_id, raw, signatures):
         """Explicit dual-approved quarantine, never a replay or claim of abort."""
         from cryptographic_authority import PublicAuthorization
+        from constitutional import ConstitutionalAuthority, root_signatures, freeze
         import copy
         if (not isinstance(lifecycle, PublicAuthorization) or lifecycle.store is not self.store
                 or not isinstance(request_id, str) or not ID.fullmatch(request_id)):
@@ -246,13 +256,22 @@ class Recovery:
                 or self.store.receipt(original["id"]) is not None):
             raise IntegrityError("incident state or ID conflict")
         cmd = strict_load(raw)
+        root_mode = "root_hash" in cmd
         def allowed(version, envelope):
-            return (set(cmd) == {"op", "original", "version", "decision_id", "state_hash",
-                                 "policy", "registry_hash", "request_id", "issued_at"}
-                    and cmd["op"] == "QUARANTINE_UNCERTAIN" and cmd["original"] == original
-                    and lifecycle._registry_allowed(envelope)
-                    and lifecycle.bound(cmd, envelope, version, request_id)
-                    and lifecycle.dual("incident-resolution", cmd, signatures)
+            fields = {"op", "original", "version", "decision_id", "state_hash",
+                      "policy", "registry_hash", "request_id", "issued_at"}
+            if root_mode:
+                if (not isinstance(lifecycle, ConstitutionalAuthority)
+                        or set(cmd) != fields | {"root_hash"}
+                        or not lifecycle.root_bound(cmd, envelope, version, request_id)
+                        or not root_signatures(lifecycle.root, "root-incident-resolution", cmd, signatures)):
+                    return False
+            elif (set(cmd) != fields or old_kind == "constitutional"
+                    or not lifecycle._registry_allowed(envelope)
+                    or not lifecycle.bound(cmd, envelope, version, request_id)
+                    or not lifecycle.dual("incident-resolution", cmd, signatures)):
+                return False
+            return (cmd["op"] == "QUARANTINE_UNCERTAIN" and cmd["original"] == original
                     and envelope.get("synthetic") is True and envelope["decision_class"] == "D3"
                     and envelope["execution_policy"]["enabled"] is False
                     and not any(i["id"] == request_id for i in envelope.get("abandoned_requests", [])))
@@ -276,7 +295,9 @@ class Recovery:
                 cycle["last_time"] = max(cycle["last_time"], cmd["issued_at"])
             # Unknown credential mutation could have revoked a credential.
             # Do not silently restore its authority from an older copy.
-            if old_kind == "credential-change":
+            if root_mode or old_kind == "constitutional":
+                out = freeze(out, int(lifecycle.clock()))
+            elif old_kind == "credential-change":
                 for role in out["credential_registry"]["roles"].values():
                     role["revoked"] = True
                 out["credential_registry"]["epoch"] += 1
