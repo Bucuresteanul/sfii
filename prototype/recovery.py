@@ -13,8 +13,8 @@ import tempfile
 from pathlib import Path
 from contextlib import closing
 
-from authority_store import AuthorityStore, IntegrityError, LIMIT, mac, strict_load
-from trust_boundary import receive, retain, send, sync_checkpoint, valid_tag
+from authority_store import AuthorityStore, IntegrityError, LIMIT, canonical, mac, strict_load
+from trust_boundary import receive, retain, send, sync_checkpoint, valid_tag, _valid_prepare
 
 ID = re.compile(r"[0-9a-f]{32}")
 
@@ -30,6 +30,15 @@ def read_anchor(witness):
             or a["seq"] < 1 or not valid_tag(a["head"])):
         raise IntegrityError("invalid recovery anchor")
     return a
+
+
+def read_prepared(witness):
+    send(witness, {"op": "prepared"})
+    response = receive(witness)
+    if set(response) != {"record"} or (response["record"] is not None
+            and not _valid_prepare(response["record"])):
+        raise IntegrityError("invalid prepared response")
+    return response["record"]
 
 
 def tip(store):
@@ -71,9 +80,30 @@ class Recovery:
         current = tip(self.store)
         if record.get("tip") != current or read_anchor(self.witness) != current:
             raise IntegrityError("clean state divergence; recovery required")
+        prepared = read_prepared(self.witness)
+        if prepared is not None and (prepared["tip"]["seq"] > current["seq"]
+                or not self.store.verify_checkpoint(prepared["tip"]["seq"], prepared["tip"]["head"])):
+            raise IntegrityError("unreconciled prepared authority operation")
         return current
 
     def submit(self, request_id, raw):
+        return self._run(request_id, raw, lambda callback: self.store.submit(raw, request_id=request_id))
+
+    def transition(self, request_id, raw, signature):
+        payload = canonical({"kind": "authority-transition", "raw": raw, "signature": signature})
+        return self._run(request_id, payload, lambda callback: self.store.transition(
+            raw, signature, request_id=request_id, before_commit=callback), authority=True)
+
+    def authorize(self, lifecycle, request_id, raw, signature, device_signature):
+        from authorization import payload
+        if lifecycle.store is not self.store or any(self.key in (rec["key"], rec["device_key"])
+                for rec in lifecycle.identities.values()):
+            raise ValueError("invalid lifecycle custody")
+        body = payload(raw, signature, device_signature)
+        return self._run(request_id, body, lambda callback: lifecycle.command(raw, signature,
+            device_signature, request_id=request_id, before_commit=callback), authority=True)
+
+    def _run(self, request_id, raw, operation, *, authority=False):
         if not isinstance(raw, str) or len(raw.encode("utf-8")) > LIMIT:
             raise ValueError("invalid request payload")
         if not isinstance(request_id, str) or not ID.fullmatch(request_id):
@@ -85,9 +115,16 @@ class Recovery:
             if prior["request_hash"] != request_hash:
                 raise IntegrityError("request identifier collision")
             return {k: v for k, v in prior.items() if k != "request_hash"}
-        self._write({"status": "pending", "pre": pre, "id": request_id,
-                     "request_hash": request_hash})
-        result = self.store.submit(raw, request_id=request_id)
+        record = {"status": "pending", "pre": pre, "id": request_id,
+                  "request_hash": request_hash, "authority": authority}
+        self._write(record)
+        def prepare(result):
+            marker = {"pre": pre, "tip": {"seq": result["journal_seq"], "head": result["journal_head"]},
+                      "id": request_id, "request_hash": request_hash}
+            send(self.witness, {"op": "prepare", "record": marker})
+            if receive(self.witness) != {"ok": True}:
+                raise IntegrityError("authority prepare refused")
+        result = operation(prepare if authority else None)
         # If any operation below fails, the pending marker survives.
         sync_checkpoint(self.store, self.witness)
         self._write({"status": "clean", "tip": tip(self.store)})
@@ -105,7 +142,18 @@ class Recovery:
         current = tip(self.store)
         anchor = read_anchor(self.witness)
         receipt = self.store.receipt(record["id"])
+        prepared = read_prepared(self.witness)
+        active_prepare = prepared is not None and prepared["tip"]["seq"] > pre["seq"]
+        if active_prepare and (not record.get("authority") or prepared["pre"] != pre
+                or prepared["id"] != record["id"] or prepared["request_hash"] != record["request_hash"]):
+            raise IntegrityError("prepared intent mismatch")
         if receipt is None:
+            if active_prepare:
+                if current != pre or anchor != pre:
+                    raise IntegrityError("prepared history divergence")
+                # The witness observed the intended next tip before commit, not
+                # the commit itself. Neither abort nor replay is safe to infer.
+                return {"status": "INDETERMINATE_PREPARED", "basis": "witnessed_precommit_tip"}
             if current != pre or anchor != pre:
                 raise IntegrityError("missing receipt with divergent history")
             # Absence is established only within retained authenticated history.
@@ -113,6 +161,8 @@ class Recovery:
             # distinguished from a precommit crash. Never replay automatically.
             result = {"status": "NOT_COMMITTED", "basis": "retained_history_only"}
         else:
+            if record.get("authority") and (not active_prepare or prepared["tip"] != current):
+                raise IntegrityError("missing or divergent authority prepare")
             if (receipt["request_hash"] != record["request_hash"]
                     or receipt["journal_seq"] != pre["seq"] + 1
                     or current != {"seq": receipt["journal_seq"], "head": receipt["journal_head"]}
@@ -160,6 +210,9 @@ class Recovery:
         anchor = read_anchor(self.witness)
         if record.get("tip") != anchor:
             raise IntegrityError("intent/witness divergence")
+        prepared = read_prepared(self.witness)
+        if prepared is not None and prepared["tip"]["seq"] > anchor["seq"]:
+            raise IntegrityError("unreconciled prepared authority operation")
         path = Path(self.store._path)
         if any(Path(str(path) + suffix).exists() for suffix in ("", "-wal", "-shm", "-journal")):
             raise IntegrityError("restore destination must be absent")
