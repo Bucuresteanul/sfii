@@ -104,10 +104,11 @@ class AuthorityStore:
             self._append(db, GENESIS, 1, "GENESIS", "PROVISIONED", 0, frozen)
         self._transaction(op)
 
-    def _append(self, db, prev, seq, kind, reason, version, envelope):
+    def _append(self, db, prev, seq, kind, reason, version, envelope, request_hash=None):
         event = {"seq": seq, "prev": prev, "policy": self._policy,
                  "kind": kind, "reason": reason, "version": version,
-                 "decision_id": envelope["decision_id"], "state_hash": digest(envelope)}
+                 "decision_id": envelope["decision_id"], "state_hash": digest(envelope),
+                 "request_hash": request_hash}
         tag = mac(self._journal_key, "sfii-journal-v1", event)
         db.execute("INSERT INTO journal VALUES (?, ?, ?)", (seq, canonical(event), tag))
         return tag
@@ -150,7 +151,13 @@ class AuthorityStore:
             return row is not None and isinstance(head, str) and hmac.compare_digest(row[0], head)
         return self._transaction(op)
 
-    def _apply(self, evaluate):
+    def _apply(self, evaluate, raw):
+        # Do not retain potentially hostile text or oversized payloads.
+        try:
+            request_hash = (hashlib.sha256(raw.encode()).hexdigest()
+                            if isinstance(raw, str) and len(raw) <= LIMIT else None)
+        except UnicodeError:
+            request_hash = None
         def op(db):
             version, envelope, seq, head = self._load(db)
             replacement, reason = evaluate(version, envelope)
@@ -162,7 +169,7 @@ class AuthorityStore:
                            (version, canonical(envelope)))
             tag = self._append(db, head, seq + 1,
                                "ACCEPT" if accepted else "REJECT",
-                               reason, version, envelope)
+                               reason, version, envelope, request_hash)
             return {"accepted": accepted, "reason": reason, "version": version,
                     "journal_seq": seq + 1, "journal_head": tag}
         return self._transaction(op)
@@ -177,6 +184,8 @@ class AuthorityStore:
                 if request["version"] != version:
                     return None, "STALE_VERSION"
                 proposal = request["proposal"]
+                if isinstance(proposal, dict) and proposal.get("decision_class") != envelope["decision_class"]:
+                    return None, "DECISION_CLASS_CHANGE"
                 if check_agent_revision(envelope, proposal):
                     return None, "POLICY_VIOLATION"
                 if canonical(proposal) == canonical(envelope):
@@ -187,7 +196,7 @@ class AuthorityStore:
                 return proposal, "RESEARCH_APPEND"
             except (ValueError, TypeError, RecursionError, UnicodeError):
                 return None, "MALFORMED_REQUEST"
-        return self._apply(evaluate)
+        return self._apply(evaluate, raw)
 
     def transition(self, raw, signature):
         """Trusted authority channel; signed commands cannot authorize execution."""
@@ -216,7 +225,7 @@ class AuthorityStore:
                 return replacement, "AUTHORITY_TRANSITION"
             except (ValueError, TypeError, RecursionError, UnicodeError):
                 return None, "MALFORMED_COMMAND"
-        return self._apply(evaluate)
+        return self._apply(evaluate, raw)
 
     def audit(self):
         """Trusted audit reader; no raw rejected request payload is persisted."""
