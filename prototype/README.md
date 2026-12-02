@@ -1,7 +1,7 @@
 # SFII Reference Prototype
 
 **Status:** Research prototype  
-**Language:** Python standard library only  
+**Language:** Python standard library; public-key mode also requires system OpenSSL (Ed25519)  
 **External side effects:** None
 
 This research prototype tests bounded governance properties, including:
@@ -35,7 +35,7 @@ It does not:
 
 - execute transactions
 - authenticate humans
-- verify cryptographic signatures
+- establish production human signatures or hardware attestation
 - enforce cooling-off time
 - validate device identity
 - validate the full JSON Schema
@@ -67,7 +67,7 @@ No baseline governance violation detected by this reference gate.
 ## Tests
 
 ```bash
-python -m unittest -v test_policy_gate test_authority_store test_recovery test_authorization
+python -m unittest -v test_policy_gate test_authority_store test_recovery test_authorization test_cryptographic_authority
 ```
 
 The initial test set covers:
@@ -108,3 +108,7 @@ Do not run privileged unreviewed code on a personal or production machine. CI us
 ## Synthetic authorization lifecycle
 
 `authorization.py` models D3 only. Provision distinct fixture credentials and device credentials, a trusted clock, and a timing policy; issue signed commands through `Recovery.authorize`. The existing `Recovery.transition` handles research-stage authority transitions. Neither path grants execution. The witness prepares the prospective journal tip before an authority commit. If a prepared operation has no retained receipt, reconciliation stops at INDETERMINATE_PREPARED; never auto-replay. The stored ready state and historical receipts are not current permissions. A fresh assessment is required even for synthetic readiness. See verification limitations.
+
+## Synthetic public-key mode
+
+Provision a fresh synthetic D3 envelope with the validated public `credential_registry` at genesis. Do not copy private keys into the store or verifier. `PublicAuthorization` reuses the existing lifecycle; `Recovery.govern` handles dual-signed review, rotation and revocation. Rotation requires proofs of possession from both replacement keys. `Recovery.resolve_indeterminate` accepts only an explicit dual-signed QUARANTINE_UNCERTAIN decision bound to the exact marker, current state, policy, registry and time. It writes a permanent unknown-outcome tombstone and invalidates affected cycles; uncertain credential changes freeze all credentials. It does not replay the original request. After a resolution crash, reconcile the retained receipt or remain blocked; never automatically resubmit. Existing HMAC fixtures continue only for envelopes without a public registry. Use disposable Linux CI only, not a personal or production machine. No executable authority or real family data.
