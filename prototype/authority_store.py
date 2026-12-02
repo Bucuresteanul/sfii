@@ -108,8 +108,13 @@ class AuthorityStore:
                 raise ValueError("registry must match synthetic D3 authority policy")
             if frozen["credential_registry"]["epoch"] != 1 or frozen["credential_registry"]["retired"] or any(r["revoked"] for r in frozen["credential_registry"]["roles"].values()):
                 raise ValueError("invalid initial credential registry")
-        if "abandoned_requests" in frozen:
-            raise ValueError("incident history cannot be provisioned")
+        if "constitutional_root" in frozen:
+            from constitutional import validate_root
+            if "credential_registry" not in frozen:
+                raise ValueError("root requires public credential registry")
+            validate_root(frozen["constitutional_root"], frozen["credential_registry"])
+        if any(k in frozen for k in ("abandoned_requests", "root_recovery", "constitutional_time")):
+            raise ValueError("runtime history cannot be provisioned")
         def op(db):
             db.execute("CREATE TABLE state (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, envelope TEXT NOT NULL)")
             db.execute("CREATE TABLE journal (seq INTEGER PRIMARY KEY, event TEXT NOT NULL, tag TEXT NOT NULL)")
