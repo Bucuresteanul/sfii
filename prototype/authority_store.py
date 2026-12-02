@@ -151,6 +151,20 @@ class AuthorityStore:
             return row is not None and isinstance(head, str) and hmac.compare_digest(row[0], head)
         return self._transaction(op)
 
+    def checkpoint_view(self, anchor_seq):
+        """One verified transaction: return retained prefix and current tip.
+        Only the trusted custodian may export this metadata to the witness.
+        """
+        if type(anchor_seq) is not int or anchor_seq < 0:
+            raise ValueError("invalid anchor sequence")
+        def op(db):
+            _, _, seq, head = self._load(db)
+            row = db.execute("SELECT tag FROM journal WHERE seq=?", (anchor_seq,)).fetchone()
+            return {"anchor_seq": anchor_seq,
+                    "anchor_tag": GENESIS if anchor_seq == 0 else (row[0] if row else None),
+                    "seq": seq, "head": head}
+        return self._transaction(op)
+
     def _apply(self, evaluate, raw):
         # Do not retain potentially hostile text or oversized payloads.
         try:
