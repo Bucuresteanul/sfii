@@ -133,8 +133,34 @@ def check_agent_revision(
             if not all(isinstance(item, dict) for item in after):
                 violations.append(f"{field} entries must be JSON objects")
 
-        # New evidence/dissent remains unverified research material. This is
-        # deliberately not full JSON Schema validation or provenance verification.
+        # A newly appended dissent may not arrive already resolved by an agent.
+        before, after = trusted.get("dissent"), proposed.get("dissent")
+        if isinstance(before, list) and isinstance(after, list):
+            for item in after[len(before):]:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("resolved", False) is not False:
+                    violations.append("new agent dissent must be unresolved")
+                if (
+                    set(item) - {"source", "severity", "summary", "resolved"}
+                    or item.get("severity") not in {"low", "medium", "high", "critical"}
+                    or not all(isinstance(item.get(k), str) and item[k].strip()
+                               for k in ("source", "summary"))
+                ):
+                    violations.append("invalid new dissent entry")
+        before, after = trusted.get("evidence"), proposed.get("evidence")
+        if isinstance(before, list) and isinstance(after, list):
+            for item in after[len(before):]:
+                if not isinstance(item, dict):
+                    continue
+                if (
+                    set(item) != {"ref", "classification"}
+                    or not isinstance(item.get("ref"), str)
+                    or not item["ref"].strip()
+                    or item.get("classification") not in {"FACT", "INFERENCE", "ASSUMPTION", "UNKNOWN"}
+                ):
+                    violations.append("invalid new evidence entry")
+        # Classification remains an unverified claim, not an attestation.
         violations.extend(check_policy(proposed))
         return violations
     except (TypeError, ValueError, AttributeError, RecursionError):
