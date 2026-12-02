@@ -237,6 +237,19 @@ class LinuxBoundaryTests(unittest.TestCase):
                 self.session.handle(other)
         self.assertEqual(self.store.snapshot()["version"], 1)
 
+    def test_witness_uid_has_no_custody_key_access(self):
+        parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.addCleanup(parent.close)
+        code = ("import os,sys; assert os.geteuid()==65533; "
+                "assert os.getgroups()==[]; "
+                "assert os.access(sys.argv[1],os.R_OK); "
+                "assert not os.access(sys.argv[2],os.R_OK); "
+                "assert not os.access(sys.argv[3],os.R_OK)")
+        p = self.launch(WITNESS_UID, ["-c", code, str(self.anchor),
+                                      str(self.keys), str(self.db)], child)
+        _, err = p.communicate(timeout=5)
+        self.assertEqual(p.returncode, 0, err.decode())
+
 
 if __name__ == "__main__":
     unittest.main()
