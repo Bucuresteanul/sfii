@@ -79,6 +79,12 @@ class PublicAuthorization(Authorization):
         self.registry = registry
         self.config_hash = digest(registry)
 
+    def _command_fields(self):
+        return super()._command_fields() | {"registry_hash"}
+
+    def _command_config(self, cmd):
+        return cmd["registry_hash"] == self.config_hash
+
     def _registry_allowed(self, envelope):
         return (envelope.get("credential_registry") == self.registry
                 and not any(r["revoked"] for r in self.registry["roles"].values()))
